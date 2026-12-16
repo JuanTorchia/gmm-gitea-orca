@@ -17,7 +17,7 @@
   "screenshots": [
     {
       "path": "docs/images/panel-issues.png",
-      "alt": "Repository issues with search, state, assignee, label and milestone filters in dark theme beside the cross-repository My issues view in light theme.",
+      "alt": "Repository issues with search, state, assignee, label and milestone filters beside the cross-repository My issues view.",
       "caption": "Browse repository issues with filters, or view all your issues across repositories"
     },
     {
@@ -27,7 +27,7 @@
     },
     {
       "path": "docs/images/servers.png",
-      "alt": "Servers view in dark and light themes showing a connected Gitea server, built-in Codeberg access, and the Connect a server form.",
+      "alt": "Servers view showing a connected Gitea server, built-in Codeberg access, and the Connect a server form beside public Codeberg issues browsed without a token.",
       "caption": "Connect multiple Gitea or Forgejo instances, with Codeberg ready out of the box"
     }
   ],
