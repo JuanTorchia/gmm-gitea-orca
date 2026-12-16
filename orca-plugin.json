@@ -1,0 +1,57 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "gmm-gitea",
+  "name": "GMM Gitea & Forgejo Issues",
+  "version": "0.1.0",
+  "description": "Gitea, Forgejo and Codeberg issues in Orca's sidebar: browse and filter them, read one, and start a workspace with an agent from it. Several instances at once. Unofficial, not affiliated with Gitea, Forgejo or Codeberg.",
+  "author": { "name": "Juan Torchia", "url": "https://github.com/JuanTorchia" },
+  "repository": "https://github.com/JuanTorchia/gmm-gitea-orca",
+  "homepage": "https://github.com/JuanTorchia/gmm-gitea-orca",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "GMM Gitea & Forgejo Issues views: repository issues with filters, issue details with Markdown and comments, and Start workspace with agent picker."
+  },
+  "screenshots": [
+    {
+      "path": "docs/images/panel-issues.png",
+      "alt": "Repository issues with search, state, assignee, label and milestone filters beside the cross-repository My issues view.",
+      "caption": "Browse repository issues with filters, or view all your issues across repositories"
+    },
+    {
+      "path": "docs/images/start-workspace.png",
+      "alt": "Issue details with Markdown body, labels and comment box beside the Start workspace view with matched project, workspace name, agent and prompt.",
+      "caption": "Read issue details and start an Orca workspace with an agent in one flow"
+    },
+    {
+      "path": "docs/images/servers.png",
+      "alt": "Servers view showing a connected Gitea server, built-in Codeberg access, and the Connect a server form beside public Codeberg issues browsed without a token.",
+      "caption": "Connect multiple Gitea or Forgejo instances, with Codeberg ready out of the box"
+    }
+  ],
+  "engines": { "orca": ">=1.4.259" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "issues",
+        "title": "Gitea Issues",
+        "icon": "flag",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:launch" }
+  ]
+}

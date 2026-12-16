@@ -1,0 +1,286 @@
+// The worker against a real HTTP server and real Git repositories; only Orca's host is a stand-in.
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, assert, beforeEach, mockHost, mountWorker, test } from 'orca/testing'
+import type { IssueQuery, Result } from './protocol'
+import * as main from './worker'
+
+const TOKEN = 'secret-token-value'
+type Reply = { status?: number; body?: unknown; headers?: Record<string, string> }
+type Seen = { method: string; url: URL; auth: string | undefined; body: string }
+
+let http: Server
+let url: string
+let seen: Seen[]
+let routes: Record<string, (request: Seen) => Reply>
+let folders: string[]
+
+const readBody = async (request: IncomingMessage) => {
+  let text = ''
+  for await (const chunk of request) text += chunk
+  return text
+}
+
+beforeEach(async () => {
+  seen = []
+  folders = []
+  routes = {
+    'GET /api/v1/user': ({ auth }) => (auth === `token ${TOKEN}` ? { body: { login: 'juan' } } : { status: 401, body: { message: 'bad token' } }),
+    'GET /api/v1/version': () => ({ body: { version: '1.0.0' } }),
+    'GET /api/v1/repos/search': () => ({ body: { ok: true, data: [{ ssh_url: 'ssh://git@ssh.example.com:2222/acme/app.git' }] } })
+  }
+  http = createServer(async (request, response) => {
+    const at = new URL(request.url ?? '', url)
+    const call = { method: request.method ?? '', url: at, auth: request.headers.authorization, body: await readBody(request) }
+    seen.push(call)
+    const { status = 200, body = { message: 'not found' }, headers } = routes[`${call.method} ${at.pathname}`]?.(call) ?? { status: 404 }
+    response.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))
+  })
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
+})
+
+afterEach(() => {
+  http.close()
+  http.closeAllConnections()
+  for (const folder of folders) rmSync(folder, { recursive: true, force: true })
+})
+
+function gitFolder(...remotes: [string, string][]): string {
+  const folder = mkdtempSync(join(tmpdir(), 'gmm-gitea-'))
+  folders.push(folder)
+  execFileSync('git', ['init', '-q', folder])
+  for (const [name, address] of remotes) execFileSync('git', ['-C', folder, 'remote', 'add', name, address])
+  return folder
+}
+
+const value = <T>(result: Result<T>): T => {
+  assert.ok(result.ok, result.ok ? '' : result.error)
+  return (result as { value: T }).value
+}
+const failure = (result: Result<unknown>): string => (result.ok ? assert.fail('expected a failure') : result.error)
+
+const boot = (results: Record<string, unknown> = {}) =>
+  mountWorker(main, { host: mockHost({ results: { 'secrets.protection': { status: 'os-keyring' }, ...results } }) })
+
+async function connected(results: Record<string, unknown> = {}) {
+  const worker = await boot(results)
+  const instance = value(await worker.request('instances.connect', { url, token: TOKEN }))
+  seen.length = 0
+  return { worker, instance }
+}
+
+const rawIssue = (number: number, over: object = {}) => ({
+  number,
+  title: `Issue ${number}`,
+  body: 'Body',
+  state: 'open',
+  html_url: `${url}/acme/app/issues/${number}`,
+  user: { login: 'ana' },
+  labels: [],
+  milestone: null,
+  assignees: null,
+  comments: 0,
+  updated_at: '2026-12-16T10:00:00Z',
+  repository: { full_name: 'acme/app' },
+  ...over
+})
+
+test('connects, and keeps the token only in secrets', async () => {
+  const { worker, instance } = await connected()
+  assert.equal(instance.login, 'juan')
+  assert.equal(instance.sshHost, 'ssh.example.com:2222')
+  const data = worker.host.data()
+  assert.deepEqual(Object.values(data.secrets), [TOKEN])
+  for (const part of [data.storage, worker.posts, worker.logs, instance]) assert.ok(!JSON.stringify(part).includes(TOKEN))
+  assert.deepEqual(value(await worker.request('instances.list')).map((entry) => entry.label), [url.slice(7), 'codeberg.org'])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('refuses a bad token and stores nothing', async () => {
+  const worker = await boot()
+  const error = failure(await worker.request('instances.connect', { url, token: 'wrong-token' }))
+  assert.match(error, /rejected the token/)
+  assert.ok(!error.includes('wrong-token'))
+  assert.deepEqual(worker.host.data().secrets, {})
+  assert.deepEqual(worker.host.data().storage, {})
+})
+
+test('does not store a token without a system keyring', async () => {
+  const worker = await boot({ 'secrets.protection': { status: 'unavailable' } })
+  assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN })), /keyring/)
+  assert.equal(seen.length, 0)
+})
+
+test('connecting again replaces the token, and disconnecting deletes it', async () => {
+  const { worker, instance } = await connected()
+  assert.equal(value(await worker.request('instances.connect', { url, token: TOKEN })).id, instance.id)
+  assert.equal(value(await worker.request('instances.list')).length, 2)
+  value(await worker.request('instances.disconnect', { id: instance.id }))
+  assert.deepEqual(worker.host.data().secrets, {})
+  assert.deepEqual(value(await worker.request('instances.list')).map((entry) => entry.id), ['codeberg'])
+})
+
+test('never follows a redirect with the token', async () => {
+  routes['GET /api/v1/user'] = () => ({ status: 302, headers: { Location: 'https://elsewhere.example.com/login' } })
+  const worker = await boot()
+  assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN })), /redirects to https:\/\/elsewhere\.example\.com/)
+})
+
+test('explains a missing permission, and an address that is not Gitea', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/acme/app/issues/1'] = () => ({
+    status: 403,
+    body: { message: 'token does not have at least one of required scope(s), required=[read:issue], token scope=read:user' }
+  })
+  assert.match(failure(await worker.request('issue.get', { instanceId: instance.id, fullName: 'acme/app', number: 1 })), /missing a permission: read:issue/)
+  routes['GET /api/v1/user'] = () => ({ body: '<html>', headers: { 'Content-Type': 'text/html' } })
+  assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN })), /did not answer like a Gitea/)
+})
+
+const query = (instanceId: string, over: object = {}): IssueQuery => ({
+  instanceId,
+  repo: 'acme/app',
+  state: 'open',
+  search: '',
+  page: 1,
+  mine: false,
+  labels: [],
+  milestone: null,
+  ...over
+})
+
+test('lists issues with every filter, and leaves the body out', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/acme/app/issues'] = () => ({ body: [rawIssue(1, { labels: [{ name: 'bug' }], comments: 2 })], headers: { 'X-Total-Count': '1' } })
+  const page = value(await worker.request('issues.list', query(instance.id, { mine: true, labels: ['bug'], milestone: 'v1', search: 'login' })))
+  const params = seen[0].url.searchParams
+  assert.deepEqual(
+    ['type', 'state', 'assigned_by', 'labels', 'milestones', 'q'].map((name) => params.get(name)),
+    ['issues', 'open', 'juan', 'bug', 'v1', 'login']
+  )
+  assert.equal(page.total, 1)
+  assert.equal(page.nextPage, null)
+  assert.equal(page.issues[0].comments, 2)
+  assert.ok(!('body' in page.issues[0]))
+})
+
+test('reads on when the server ignores a label it does not know', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/acme/app/issues'] = ({ url: at }) =>
+    at.searchParams.get('page') === '1'
+      ? { body: [rawIssue(3), rawIssue(2)], headers: { 'X-Total-Count': '3', Link: `<${url}/x?page=2>; rel="next"` } }
+      : { body: [rawIssue(1, { labels: [{ name: 'customer' }] })], headers: { 'X-Total-Count': '3', Link: `<${url}/x?page=1>; rel="prev"` } }
+  const page = value(await worker.request('issues.list', query(instance.id, { labels: ['customer'] })))
+  assert.deepEqual(page.issues.map((issue) => issue.number), [1])
+  assert.equal(page.nextPage, null)
+})
+
+test('lists my issues across repositories, page by page', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/issues/search'] = () => ({ body: [rawIssue(1)], headers: { 'X-Total-Count': '40', Link: `<${url}/x>; rel="next"` } })
+  const page = value(await worker.request('issues.list', { instanceId: instance.id, state: 'closed', search: '', page: 1, scope: 'assigned' }))
+  assert.equal(seen[0].url.searchParams.get('assigned'), 'true')
+  assert.equal(seen[0].url.searchParams.get('state'), 'closed')
+  assert.deepEqual([page.total, page.nextPage, page.issues[0].repo], [40, 2, 'acme/app'])
+})
+
+test('offers organization labels when it can read them', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/acme/app/labels'] = () => ({ body: [{ name: 'bug' }] })
+  routes['GET /api/v1/repos/acme/app/milestones'] = () => ({ body: [{ title: 'v1' }] })
+  const ref = { instanceId: instance.id, fullName: 'acme/app' }
+  assert.deepEqual(value(await worker.request('issues.facets', ref)), { labels: ['bug'], milestones: ['v1'] })
+  routes['GET /api/v1/orgs/acme/labels'] = () => ({ body: [{ name: 'customer' }, { name: 'bug' }] })
+  assert.deepEqual(value(await worker.request('issues.facets', ref)).labels, ['bug', 'customer'])
+})
+
+test('comments on an issue and closes it', async () => {
+  const { worker, instance } = await connected()
+  routes['POST /api/v1/repos/acme/app/issues/1/comments'] = () => ({ status: 201, body: { id: 1 } })
+  routes['PATCH /api/v1/repos/acme/app/issues/1'] = ({ body }) => ({ status: 201, body: rawIssue(1, JSON.parse(body)) })
+  const ref = { instanceId: instance.id, fullName: 'acme/app', number: 1 }
+  value(await worker.request('issue.comment', { ...ref, body: 'Done' }))
+  assert.deepEqual(JSON.parse(seen[0].body), { body: 'Done' })
+  assert.equal(value(await worker.request('issue.setState', { ...ref, state: 'closed' })).state, 'closed')
+})
+
+test('finds the repository of the focused workspace', async () => {
+  const row = (id: string, path: string, hostId: string | null = 'local') => ({ id, kind: 'worktree', name: id, path, branch: 'main', hostId })
+  const { worker, instance } = await connected({
+    'workspace.list': () => ({
+      workspaces: [
+        row('ok', gitFolder(['upstream', 'https://codeberg.org/up/app.git'], ['origin', `${url}/acme/app.git`])),
+        row('other', gitFolder(['origin', 'git@git.unknown.example:acme/app.git'])),
+        row('bare', gitFolder()),
+        row('ssh', '/srv/app', 'ssh:box')
+      ],
+      truncated: false
+    })
+  })
+  const lookup = async (workspaceId: string | null) => value(await worker.request('repo.lookup', { workspaceId }))
+  assert.deepEqual(await lookup('ok'), {
+    kind: 'found',
+    repos: [
+      { instanceId: instance.id, fullName: 'acme/app', remote: 'origin' },
+      { instanceId: 'codeberg', fullName: 'up/app', remote: 'upstream' }
+    ]
+  })
+  assert.deepEqual(await lookup('other'), { kind: 'unmatched', host: 'git.unknown.example', url: 'https://git.unknown.example' })
+  assert.deepEqual(await lookup('bare'), { kind: 'no-remote' })
+  assert.deepEqual(await lookup('ssh'), { kind: 'remote-host' })
+  assert.deepEqual(await lookup(null), { kind: 'no-workspace' })
+})
+
+test('puts the projects that have the repository first', async () => {
+  const { worker, instance } = await connected({
+    'project.list': () => ({
+      projects: [
+        { id: 'p1', name: 'Another', kind: 'git', hostId: 'local', path: gitFolder() },
+        { id: 'p2', name: 'Shop', kind: 'git', hostId: 'local', path: gitFolder(['origin', `${url}/Acme/App.git`]) },
+        { id: 'p3', name: 'Notes', kind: 'folder', hostId: 'local', path: '/tmp' }
+      ],
+      truncated: false
+    })
+  })
+  const projects = value(await worker.request('projects.list', { instanceId: instance.id, fullName: 'acme/app' }))
+  assert.deepEqual(projects.map((project) => [project.id, project.matches]), [['p2', true], ['p1', false]])
+})
+
+const START = { issueKey: 'i:acme/app#1', projectId: 'p1', hostId: null, name: '1-issue', agent: 'claude', prompt: 'Work on it' }
+
+test('starts one workspace per issue, with the agent and its prompt', async () => {
+  let alive = ['w1']
+  const worker = await boot({
+    'workspace.create': async () => ({ workspaceId: 'w1', terminalId: 't1' }),
+    'workspace.open': { opened: true },
+    'workspace.list': () => ({ workspaces: alive.map((id) => ({ id, kind: 'worktree', name: id, path: '/', branch: null, hostId: null })), truncated: false })
+  })
+  const [first, second] = await Promise.all([worker.request('workspace.start', START), worker.request('workspace.start', START)])
+  assert.deepEqual(value(first), { workspaceId: 'w1', name: '1-issue' })
+  assert.deepEqual(value(second), value(first))
+  assert.deepEqual(worker.host.callsOf('workspace.create'), [{ projectId: 'p1', name: '1-issue', agent: 'claude', prompt: 'Work on it', open: true }])
+  assert.deepEqual(Object.keys(value(await worker.request('links.list'))), [START.issueKey])
+  value(await worker.request('workspace.open', { issueKey: START.issueKey }))
+
+  alive = []
+  assert.match(failure(await worker.request('workspace.open', { issueKey: START.issueKey })), /no longer exists/)
+  assert.deepEqual(value(await worker.request('links.list')), {})
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('starts without an agent, and reports what Orca refused', async () => {
+  const worker = await boot({
+    'workspace.create': ({ name }: { name: string }) => {
+      if (name === 'taken') throw new Error('A workspace named taken already exists.')
+      return { workspaceId: 'w2' }
+    }
+  })
+  value(await worker.request('workspace.start', { ...START, agent: null }))
+  assert.deepEqual(worker.host.callsOf('workspace.create'), [{ projectId: 'p1', name: '1-issue', open: true }])
+  assert.match(failure(await worker.request('workspace.start', { ...START, name: 'taken' })), /already exists/)
+})

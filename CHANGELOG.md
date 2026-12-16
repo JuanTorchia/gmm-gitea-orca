@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to **GMM Gitea & Forgejo Issues** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-16
+
+### Added
+
+- Sidebar panel (`Gitea Issues`) for Gitea, Forgejo, and Codeberg issues.
+- Multi-instance support with base URL normalization, subpath handling, custom SSH host/port matching, and encrypted token storage via Orca's OS keyring (`orca.secrets`).
+- Out-of-the-box Codeberg support for browsing public repositories without an account, plus optional token sign-in.
+- Focused workspace Git remote detection (`origin`, `upstream`, and other remotes) with one-click server connection for unknown hosts.
+- Repository issue list with Open/Closed filter, Assigned to me, label (repository + organization labels), milestone, full-text search, and pagination.
+- Cross-repository **My issues** tab (`Assigned to me`, `Created by me`, `Mentioning me`) across all repositories of a connected server.
+- Issue details view with Markdown rendering, labels, milestone, assignees, comment count, browser link, adding comments, and closing/reopening issues.
+- **Start workspace** flow that matches the repository to an Orca Git project, generates a clean workspace name from the issue, builds a prompt with issue title/body/link/labels/milestone inside a safe fence, and launches the chosen agent (or starts a workspace without an agent).
+- Workspace link tracking so started issues show a **Workspace started** badge and offer **Open workspace**.

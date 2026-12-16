@@ -1,0 +1,221 @@
+// Everything with access: the servers, the tokens, Git and Orca's workspaces. Panels only ask.
+import { execFile } from 'node:child_process'
+import type { OrcaWorkerApi } from 'orca/worker'
+import * as gitea from './gitea'
+import type { Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
+import { CODEBERG, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
+
+const INSTANCES = 'instances'
+const LINKS = 'links'
+const GIT_TIMEOUT_MS = 5_000
+const GIT_AT_ONCE = 8
+
+const tokenKey = (id: string) => `token.${id}`
+
+/** Never rejects: a folder without Git, or one that is gone, has no remotes. */
+function readRemotes(path: string): Promise<Remote[]> {
+  return new Promise((resolve) => {
+    execFile('git', ['-C', path, 'remote', '-v'], { timeout: GIT_TIMEOUT_MS }, (error, stdout) =>
+      resolve(error ? [] : parseRemotes(stdout))
+    )
+  })
+}
+
+async function mapLimited<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let next = 0
+  const lane = async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await run(items[index])
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, lane))
+  return results
+}
+
+const isLocal = (hostId: string | null | undefined) => !hostId || hostId === 'local'
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong.')
+
+async function settle<T>(run: () => Promise<T>): Promise<Result<T>> {
+  try {
+    return { ok: true, value: await run() }
+  } catch (error) {
+    return { ok: false, error: messageOf(error) }
+  }
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  const starting = new Map<string, Promise<WorkspaceLink>>()
+
+  async function saved(): Promise<Instance[]> {
+    return ((await orca.storage.get(INSTANCES)) as Instance[] | null) ?? []
+  }
+
+  /** Codeberg is always there: its public repositories need no account. */
+  async function instances(): Promise<Instance[]> {
+    const list = await saved()
+    return list.some((instance) => instance.url === CODEBERG.url) ? list : [...list, CODEBERG]
+  }
+
+  async function saveInstances(list: Instance[]): Promise<void> {
+    await orca.storage.set(INSTANCES, list)
+    orca.panels.post('instances.changed', await instances())
+  }
+
+  async function open(id: string): Promise<{ instance: Instance; server: gitea.Server }> {
+    const instance = (await instances()).find((entry) => entry.id === id)
+    if (!instance) throw new Error('That server is no longer connected.')
+    return { instance, server: { url: instance.url, token: instance.login ? await orca.secrets.get(tokenKey(id)) : null } }
+  }
+
+  async function connect(input: { url: string; token: string }): Promise<Instance> {
+    const url = normalizeBaseUrl(input.url)
+    const token = input.token.trim() || null
+    const server = { url, token }
+    let login: string | null = null
+    if (token) {
+      const { status } = await orca.host.call('secrets.protection')
+      if (status !== 'os-keyring') {
+        throw new Error('Orca found no system keyring to encrypt the token with. On Linux, install and unlock GNOME Keyring or KWallet, then restart Orca.')
+      }
+      login = await gitea.getLogin(server)
+    } else await gitea.checkVersion(server)
+    // Only helps to recognize SSH remotes on another host name, so a token without the scope still connects.
+    const sshUrl = await gitea.getSshUrl(server).catch(() => null)
+    const list = await saved()
+    const known = list.find((instance) => instance.url === url)
+    const id = known?.id ?? (url === CODEBERG.url ? CODEBERG.id : crypto.randomUUID())
+    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null }
+    if (token) await orca.secrets.set(tokenKey(id), token)
+    else await orca.secrets.delete(tokenKey(id))
+    await saveInstances(known ? list.map((entry) => (entry === known ? instance : entry)) : [...list, instance])
+    return instance
+  }
+
+  async function disconnect(id: string): Promise<null> {
+    await orca.secrets.delete(tokenKey(id))
+    await saveInstances((await saved()).filter((instance) => instance.id !== id))
+    return null
+  }
+
+  async function lookup(workspaceId: string | null): Promise<RepoLookup> {
+    if (!workspaceId) return { kind: 'no-workspace' }
+    const { workspaces } = await orca.host.call('workspace.list')
+    const workspace = workspaces.find((row) => row.id === workspaceId)
+    if (!workspace) return { kind: 'no-workspace' }
+    if (!isLocal(workspace.hostId)) return { kind: 'remote-host' }
+    const remotes = await readRemotes(workspace.path)
+    if (remotes.length === 0) return { kind: 'no-remote' }
+    const repos = matchRemotes(remotes, await instances())
+    if (repos.length > 0) return { kind: 'found', repos }
+    const remote = remotes.find((entry) => !isOtherForge(entry.hostname)) ?? remotes[0]
+    return { kind: 'unmatched', host: remote.hostname, url: guessUrl(remote) }
+  }
+
+  /** Git projects to start from, those with the repository among their remotes first. */
+  async function projects(instanceId: string, fullName: string): Promise<ProjectOption[]> {
+    const [{ projects: rows }, servers] = await Promise.all([orca.host.call('project.list'), instances()])
+    const options = await mapLimited(
+      rows.filter((row) => row.kind === 'git'),
+      GIT_AT_ONCE,
+      async (row) => {
+        const repos = isLocal(row.hostId) ? matchRemotes(await readRemotes(row.path), servers) : []
+        const matches = repos.some((repo) => repo.instanceId === instanceId && sameRepo(repo.fullName, fullName))
+        return { id: row.id, name: row.name, hostId: row.hostId, matches }
+      }
+    )
+    return options.sort((a, b) => Number(b.matches) - Number(a.matches) || a.name.localeCompare(b.name))
+  }
+
+  async function storedLinks(): Promise<Links> {
+    return ((await orca.storage.get(LINKS)) as Links | null) ?? {}
+  }
+
+  // Read and write in turn, so two starts that end together both keep their link.
+  let linkQueue: Promise<unknown> = Promise.resolve()
+  function changeLinks(change: (links: Links) => Links): Promise<Links> {
+    const run = linkQueue.then(async () => {
+      const before = await storedLinks()
+      const after = change(before)
+      if (after !== before) {
+        await orca.storage.set(LINKS, after)
+        orca.panels.post('links.changed', after)
+      }
+      return after
+    })
+    linkQueue = run.catch(() => undefined)
+    return run
+  }
+
+  /** The links whose workspace still exists. */
+  async function links(): Promise<Links> {
+    const { workspaces, truncated } = await orca.host.call('workspace.list')
+    const alive = new Set(workspaces.map((row) => row.id))
+    return changeLinks((all) => {
+      const kept = Object.entries(all).filter(([, link]) => alive.has(link.workspaceId))
+      // A cut list does not prove that a workspace is gone.
+      return truncated || kept.length === Object.keys(all).length ? all : Object.fromEntries(kept)
+    })
+  }
+
+  async function create({ issueKey, projectId, hostId, name, agent, prompt }: StartInput): Promise<WorkspaceLink> {
+    const { workspaceId } = await orca.host.call('workspace.create', {
+      projectId,
+      ...(hostId ? { hostId } : {}),
+      name,
+      ...(agent ? { agent, prompt } : {}),
+      open: true
+    })
+    const link = { workspaceId, name }
+    await changeLinks((all) => ({ ...all, [issueKey]: link }))
+    return link
+  }
+
+  /** A second press while the first one runs gets the same workspace. */
+  function start(input: StartInput): Promise<WorkspaceLink> {
+    const running = starting.get(input.issueKey)
+    if (running) return running
+    const run = create(input).finally(() => starting.delete(input.issueKey))
+    starting.set(input.issueKey, run)
+    return run
+  }
+
+  async function openWorkspace(issueKey: string): Promise<null> {
+    const link = (await links())[issueKey]
+    if (!link) throw new Error('That workspace no longer exists. You can start a new one.')
+    await orca.host.call('workspace.open', { workspaceId: link.workspaceId })
+    return null
+  }
+
+  orca.panels.handle('instances.list', () => settle(instances))
+  orca.panels.handle('instances.connect', (input) => settle(() => connect(input)))
+  orca.panels.handle('instances.disconnect', ({ id }) => settle(() => disconnect(id)))
+  orca.panels.handle('repo.lookup', ({ workspaceId }) => settle(() => lookup(workspaceId)))
+  orca.panels.handle('issues.list', (query) =>
+    settle(async () => {
+      const { instance, server } = await open(query.instanceId)
+      return gitea.listIssues(server, instance.login, query)
+    })
+  )
+  orca.panels.handle('issues.facets', ({ instanceId, fullName }) =>
+    settle(async () => gitea.listFacets((await open(instanceId)).server, fullName))
+  )
+  orca.panels.handle('issue.get', ({ instanceId, fullName, number }) =>
+    settle(async () => gitea.getIssue((await open(instanceId)).server, fullName, number))
+  )
+  orca.panels.handle('issue.comment', ({ instanceId, fullName, number, body }) =>
+    settle(async () => {
+      await gitea.addComment((await open(instanceId)).server, fullName, number, body)
+      return null
+    })
+  )
+  orca.panels.handle('issue.setState', ({ instanceId, fullName, number, state }) =>
+    settle(async () => gitea.setState((await open(instanceId)).server, fullName, number, state))
+  )
+  orca.panels.handle('projects.list', ({ instanceId, fullName }) => settle(() => projects(instanceId, fullName)))
+  orca.panels.handle('links.list', () => settle(links))
+  orca.panels.handle('workspace.start', (input) => settle(() => start(input)))
+  orca.panels.handle('workspace.open', ({ issueKey }) => settle(() => openWorkspace(issueKey)))
+}

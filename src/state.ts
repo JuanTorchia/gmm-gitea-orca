@@ -1,0 +1,356 @@
+// The panel's state and what changes it. The views read it and call these actions.
+import { atom, on, type PanelContext, plugin, read, set, update } from 'orca'
+import {
+  type Facets,
+  type Instance,
+  type Issue,
+  type IssueDetail,
+  type IssueQuery,
+  issueKey,
+  type IssueState,
+  type Links,
+  type ProjectOption,
+  type RepoLookup,
+  type RepoRef,
+  type Result,
+  type Scope
+} from './protocol'
+import { buildPrompt, workspaceName } from './start'
+
+export type Tab = 'repo' | 'mine'
+export type Screen = 'list' | 'issue' | 'start' | 'servers'
+export type Listing = { issues: Issue[]; total: number | null; nextPage: number | null; loading: boolean; error: string | null }
+export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | null; error: string | null }
+export type StartForm = {
+  projects: ProjectOption[] | null
+  projectId: string | null
+  name: string
+  prompt: string
+  busy: boolean
+  error: string | null
+}
+
+const EMPTY: Listing = { issues: [], total: null, nextPage: null, loading: true, error: null }
+const NO_FACETS: Facets = { labels: [], milestones: [] }
+const START_TIMEOUT_MS = 120_000
+
+export const instances = atom<Instance[] | null>(null)
+export const links = atom<Links>({})
+export const screen = atom<Screen>('screen', 'list')
+
+export const tab = atom<Tab>('tab', 'repo', { persist: 'plugin' })
+export const issueState = atom<IssueState>('issueState', 'open', { persist: 'plugin' })
+export const search = atom('')
+export const listing = atom<Listing>(EMPTY)
+
+export const lookup = atom<RepoLookup | null>(null)
+export const lookupError = atom<string | null>(null)
+export const repo = atom<RepoRef | null>(null)
+export const assignedToMe = atom('assignedToMe', false, { persist: 'plugin' })
+export const labels = atom<string[]>([])
+export const milestone = atom<string | null>(null)
+export const facets = atom<Facets>(NO_FACETS)
+export const filtersOpen = atom(false)
+
+export const mineInstanceId = atom<string | null>('mineInstance', null, { persist: 'plugin' })
+export const scope = atom<Scope>('scope', 'assigned', { persist: 'plugin' })
+
+export const opened = atom<Opened | null>(null)
+export const comment = atom('')
+export const issueBusy = atom(false)
+export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
+
+export const startForm = atom<StartForm | null>(null)
+export const agent = atom('agent', 'claude', { persist: 'plugin' })
+
+export const serverUrl = atom('')
+export const token = atom('')
+export const connecting = atom(false)
+export const connectError = atom<string | null>(null)
+export const confirmingDisconnect = atom<string | null>(null)
+
+/** The worker answers failures as values; a rejection here means that Orca could not run the request. */
+async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
+  try {
+    return await request
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Orca could not run the request.' }
+  }
+}
+
+export const signedIn = (): Instance[] => (read(instances) ?? []).filter((instance) => instance.login !== null)
+export const instanceById = (id: string): Instance | undefined => read(instances)?.find((instance) => instance.id === id)
+/** The account whose issues "My issues" shows: the chosen one while it is connected, else the first. */
+export const mineInstance = (): Instance | undefined => {
+  const all = signedIn()
+  return all.find((instance) => instance.id === read(mineInstanceId)) ?? all[0]
+}
+
+function currentQuery(page: number): IssueQuery | null {
+  const shared = { state: read(issueState), search: read(search).trim(), page }
+  if (read(tab) === 'mine') {
+    const instance = mineInstance()
+    return instance ? { ...shared, instanceId: instance.id, scope: read(scope) } : null
+  }
+  const ref = read(repo)
+  if (!ref) return null
+  return {
+    ...shared,
+    instanceId: ref.instanceId,
+    repo: ref.fullName,
+    mine: read(assignedToMe) && Boolean(instanceById(ref.instanceId)?.login),
+    labels: read(labels),
+    milestone: read(milestone)
+  }
+}
+
+// Only the newest question may answer: a slow reply must not replace what was asked after it.
+let listAsk = 0
+
+export async function reload(): Promise<void> {
+  const mine = ++listAsk
+  const query = currentQuery(1)
+  if (!query) return set(listing, { ...EMPTY, loading: false })
+  // The old rows stay while new ones load, so the list does not flicker on each filter.
+  update(listing, (old) => ({ ...old, loading: true, error: null }))
+  const answer = await ask(plugin.request('issues.list', query))
+  if (mine !== listAsk) return
+  set(listing, answer.ok ? { ...answer.value, loading: false, error: null } : { ...EMPTY, loading: false, error: answer.error })
+}
+
+export async function loadMore(): Promise<void> {
+  const { nextPage } = read(listing)
+  const query = nextPage && currentQuery(nextPage)
+  if (!query) return
+  const mine = ++listAsk
+  update(listing, (old) => ({ ...old, loading: true, error: null }))
+  const answer = await ask(plugin.request('issues.list', query))
+  if (mine !== listAsk) return
+  update(listing, (old) => {
+    if (!answer.ok) return { ...old, loading: false, error: answer.error }
+    // An issue updated meanwhile can move between pages and come twice.
+    const known = new Set(old.issues.map((issue) => `${issue.repo}#${issue.number}`))
+    const added = answer.value.issues.filter((issue) => !known.has(`${issue.repo}#${issue.number}`))
+    return { ...answer.value, issues: [...old.issues, ...added], loading: false, error: null }
+  })
+}
+
+/** Changes what is listed, and lists it from the start. */
+function relist(change: () => void): void {
+  change()
+  set(listing, EMPTY)
+  void reload()
+}
+
+export const showTab = (next: Tab): void => relist(() => set(tab, next))
+
+export function refresh(): void {
+  // Also finds a remote added since the workspace was focused.
+  if (read(tab) === 'repo') void lookUpRepo()
+  else void reload()
+}
+
+async function loadFacets(ref: RepoRef): Promise<void> {
+  set(facets, NO_FACETS)
+  const answer = await ask(plugin.request('issues.facets', ref))
+  // The filters are a help: without them the list still works, and shows its own error.
+  if (answer.ok && read(repo) === ref) set(facets, answer.value)
+}
+
+export function chooseRepo(ref: RepoRef | null): void {
+  const change = () => {
+    set(repo, ref)
+    set(labels, [])
+    set(milestone, null)
+  }
+  if (read(tab) === 'repo') relist(change)
+  else change()
+  if (ref) void loadFacets(ref)
+}
+
+let workspaceId: string | null = null
+let lookupAsk = 0
+
+async function lookUpRepo(): Promise<void> {
+  const mine = ++lookupAsk
+  const answer = await ask(plugin.request('repo.lookup', { workspaceId }))
+  if (mine !== lookupAsk) return
+  set(lookupError, answer.ok ? null : answer.error)
+  set(lookup, answer.ok ? answer.value : null)
+  const found = answer.ok && answer.value.kind === 'found' ? answer.value.repos : []
+  const current = read(repo)
+  // Keeps the filters while the same repository is still there.
+  const same = found.some((ref) => ref.instanceId === current?.instanceId && ref.fullName === current.fullName)
+  if (!same) chooseRepo(found[0] ?? null)
+  else if (read(tab) === 'repo') void reload()
+}
+
+export function toggleLabel(name: string): void {
+  update(labels, (all) => (all.includes(name) ? all.filter((label) => label !== name) : [...all, name]))
+  void reload()
+}
+
+export function clearFilters(): void {
+  set(search, '')
+  set(assignedToMe, false)
+  set(labels, [])
+  set(milestone, null)
+  void reload()
+}
+
+const refOf = ({ instanceId, issue }: Opened) => ({ instanceId, fullName: issue.repo, number: issue.number })
+export const keyOf = ({ instanceId, issue }: Pick<Opened, 'instanceId' | 'issue'>): string => issueKey(instanceId, issue)
+const isOpened = (target: Opened): boolean => {
+  const current = read(opened)
+  return current !== null && keyOf(current) === keyOf(target)
+}
+
+export function listedInstanceId(): string | null {
+  return read(tab) === 'mine' ? (mineInstance()?.id ?? null) : (read(repo)?.instanceId ?? null)
+}
+
+export async function openIssue(instanceId: string, issue: Issue): Promise<void> {
+  const target: Opened = { instanceId, issue, detail: null, error: null }
+  set(opened, target)
+  set(comment, '')
+  set(issueNotice, null)
+  set(screen, 'issue')
+  const answer = await ask(plugin.request('issue.get', refOf(target)))
+  if (isOpened(target)) set(opened, answer.ok ? { ...target, issue: answer.value, detail: answer.value } : { ...target, error: answer.error })
+}
+
+export async function sendComment(): Promise<void> {
+  const target = read(opened)
+  const body = read(comment).trim()
+  if (!target || !body) return
+  set(issueBusy, true)
+  const answer = await ask(plugin.request('issue.comment', { ...refOf(target), body }))
+  set(issueBusy, false)
+  if (!isOpened(target)) return
+  if (!answer.ok) return set(issueNotice, { tone: 'danger', text: answer.error })
+  set(comment, '')
+  set(issueNotice, { tone: 'success', text: 'Comment added.' })
+  update(opened, (now) => now && { ...now, issue: { ...now.issue, comments: now.issue.comments + 1 } })
+}
+
+export async function changeIssueState(state: IssueState): Promise<void> {
+  const target = read(opened)
+  if (!target) return
+  set(issueBusy, true)
+  const answer = await ask(plugin.request('issue.setState', { ...refOf(target), state }))
+  set(issueBusy, false)
+  if (answer.ok) void reload()
+  if (!isOpened(target)) return
+  set(issueNotice, answer.ok ? { tone: 'success', text: state === 'closed' ? 'Issue closed.' : 'Issue reopened.' } : { tone: 'danger', text: answer.error })
+  if (answer.ok) set(opened, { ...target, issue: answer.value, detail: answer.value })
+}
+
+export const updateStart = (change: Partial<StartForm>): void => update(startForm, (form) => form && { ...form, ...change })
+
+export async function prepareStart(): Promise<void> {
+  const target = read(opened)
+  if (!target?.detail) return
+  set(startForm, {
+    projects: null,
+    projectId: null,
+    name: workspaceName(target.detail),
+    prompt: buildPrompt(target.detail),
+    busy: false,
+    error: null
+  })
+  set(screen, 'start')
+  const answer = await ask(plugin.request('projects.list', { instanceId: target.instanceId, fullName: target.issue.repo }, { timeoutMs: START_TIMEOUT_MS }))
+  if (!isOpened(target)) return
+  if (!answer.ok) return updateStart({ projects: [], error: answer.error })
+  updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.matches)?.id ?? null })
+}
+
+export async function startWorkspace(): Promise<void> {
+  const target = read(opened)
+  const form = read(startForm)
+  const project = form?.projects?.find((entry) => entry.id === form.projectId)
+  if (!target || !form || !project || form.busy) return
+  updateStart({ busy: true, error: null })
+  const answer = await ask(
+    plugin.request(
+      'workspace.start',
+      {
+        issueKey: keyOf(target),
+        projectId: project.id,
+        hostId: project.hostId,
+        name: form.name.trim(),
+        agent: read(agent) === 'none' ? null : read(agent),
+        prompt: form.prompt
+      },
+      { timeoutMs: START_TIMEOUT_MS }
+    )
+  )
+  if (!isOpened(target)) return
+  if (!answer.ok) return updateStart({ busy: false, error: answer.error })
+  set(startForm, null)
+  set(issueNotice, { tone: 'success', text: `Workspace ${answer.value.name} started.` })
+  set(screen, 'issue')
+}
+
+export async function openWorkspace(): Promise<void> {
+  const target = read(opened)
+  if (!target) return
+  const answer = await ask(plugin.request('workspace.open', { issueKey: keyOf(target) }))
+  if (!answer.ok) set(issueNotice, { tone: 'danger', text: answer.error })
+}
+
+/** `url` fills the form for a server the person is about to connect. */
+export function showServers(url = ''): void {
+  set(serverUrl, url)
+  set(token, '')
+  set(connectError, null)
+  set(confirmingDisconnect, null)
+  set(screen, 'servers')
+}
+
+export async function connect(): Promise<void> {
+  if (read(connecting)) return
+  set(connecting, true)
+  set(connectError, null)
+  const answer = await ask(plugin.request('instances.connect', { url: read(serverUrl), token: read(token) }, { timeoutMs: 60_000 }))
+  set(connecting, false)
+  if (!answer.ok) return set(connectError, answer.error)
+  set(serverUrl, '')
+  set(token, '')
+  set(screen, 'list')
+}
+
+export async function disconnect(id: string): Promise<void> {
+  set(confirmingDisconnect, null)
+  const answer = await ask(plugin.request('instances.disconnect', { id }))
+  if (!answer.ok) set(connectError, answer.error)
+}
+
+function useInstances(list: Instance[]): void {
+  set(instances, list)
+  // A server that came or went changes what both tabs can show.
+  void lookUpRepo()
+  if (read(tab) === 'mine') relist(() => undefined)
+}
+
+export function setup(ctx: PanelContext): void {
+  workspaceId = null
+  listAsk = 0
+  lookupAsk = 0
+  ctx.subscriptions.push(
+    plugin.on('instances.changed', useInstances),
+    plugin.on('links.changed', (all) => set(links, all)),
+    on('workspace.changed', ({ context }) => {
+      // Also sent when terminals open or close, which changes nothing here.
+      const next = context?.workspaceId ?? null
+      if (next === workspaceId && read(lookup)) return
+      workspaceId = next
+      if (read(instances)) void lookUpRepo()
+    })
+  )
+  void ask(plugin.request('instances.list')).then((answer) => {
+    if (answer.ok) useInstances(answer.value)
+    else set(lookupError, answer.error)
+  })
+  void ask(plugin.request('links.list')).then((answer) => answer.ok && set(links, answer.value))
+}

@@ -1,0 +1,191 @@
+import { assert, type MockRequests, mockHost, mount, type TestPanel, test } from 'orca/testing'
+import * as panel from './panel'
+import { CODEBERG_REPO, INSTANCE, ISSUES, requests } from './fixtures'
+
+async function open(over: MockRequests = {}, persisted: Record<string, unknown> = {}) {
+  const host = mockHost({ requests: { ...requests(), ...over }, results: { 'shell.openExternal': { opened: true } } })
+  const view = await mount(panel, { host, persisted: { plugin: persisted } })
+  await view.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'main', displayName: 'shop', terminals: [] } })
+  return view
+}
+
+const asked = (view: TestPanel, name: string) =>
+  (view.host.callsOf('plugin.request') as { name: string; input: Record<string, unknown> }[]).filter((call) => call.name === name).map((call) => call.input)
+
+async function done(view: TestPanel) {
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.warnings, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+}
+
+test("lists the focused repository's issues", async () => {
+  const view = await open()
+  assert.ok(view.find({ text: /acme\/storefront · git\.example\.com/ }))
+  assert.ok(view.find({ text: /Checkout fails/ }))
+  assert.ok(view.find({ text: /#1 · v1\.2 · 2 comments/ }))
+  assert.ok(view.find({ text: '2 of 3' }))
+  await done(view)
+})
+
+test('filters by state, assignee, label, milestone and text', async () => {
+  const view = await open()
+  await view.press({ type: 'Button', text: 'Closed' })
+  await view.toggle({ label: 'Assigned to me' })
+  await view.press({ type: 'IconButton', label: 'Filter by label or milestone' })
+  await view.select({ label: 'Label' }, 'bug')
+  await view.select({ label: 'Milestone' }, 'v1.2')
+  await view.type({ label: 'Search issues' }, 'coupon', { submit: true })
+  const last = asked(view, 'issues.list').at(-1)
+  assert.deepEqual(last, {
+    instanceId: 'main',
+    repo: 'acme/storefront',
+    state: 'closed',
+    mine: true,
+    labels: ['bug'],
+    milestone: 'v1.2',
+    search: 'coupon',
+    page: 1
+  })
+  await view.press({ type: 'Button', text: 'bug' })
+  assert.deepEqual(asked(view, 'issues.list').at(-1)?.labels, [])
+  await done(view)
+})
+
+test('loads the next page after the first', async () => {
+  const view = await open({
+    'issues.list': ({ page }) => ({
+      ok: true,
+      value: page === 1 ? { issues: ISSUES, total: 3, nextPage: 2 } : { issues: [ISSUES[1], { ...ISSUES[1], number: 9, title: 'Third' }], total: 3, nextPage: null }
+    })
+  })
+  await view.press({ text: 'Load more' })
+  assert.ok(view.find({ text: '3 of 3' }))
+  assert.equal(view.find({ text: 'Load more' }), null)
+  await done(view)
+})
+
+test('shows my issues across repositories', async () => {
+  const view = await open()
+  await view.select({ label: 'Issues', type: 'Tabs' }, 'mine')
+  await view.select({ label: 'Show' }, 'created')
+  assert.deepEqual(asked(view, 'issues.list').at(-1), { instanceId: 'main', scope: 'created', state: 'open', search: '', page: 1 })
+  assert.ok(view.find({ text: /acme\/storefront#1/ }))
+  // The repository tab is right at once, without a new lookup.
+  await view.select({ label: 'Issues', type: 'Tabs' }, 'repo')
+  assert.equal(asked(view, 'issues.list').at(-1)?.repo, 'acme/storefront')
+  await done(view)
+})
+
+test('a slow answer does not replace a newer one', async () => {
+  let release = () => {}
+  const slow = new Promise<void>((resolve) => (release = resolve))
+  let openAnswered = () => {}
+  let seenClosed = false
+  const openReady = new Promise<void>((resolve) => (openAnswered = resolve))
+  const view = await open({
+    'issues.list': async ({ state }) => {
+      if (state === 'closed') {
+        seenClosed = true
+        await slow
+      } else if (seenClosed) {
+        openAnswered()
+      }
+      return { ok: true, value: { issues: [{ ...ISSUES[0], title: `An ${state} one` }], total: 1, nextPage: null } }
+    }
+  })
+  const closed = view.press({ type: 'Button', text: 'Closed' })
+  const reopened = view.press({ type: 'Button', text: 'Open' })
+  await openReady
+  release()
+  await Promise.all([closed, reopened])
+  assert.ok(view.find({ text: 'An open one' }))
+  await done(view)
+})
+
+test('reads an issue, opens it in the browser, comments and closes', async () => {
+  const view = await open()
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  assert.match(String(view.find({ type: 'Markdown' })?.props.content), /HTTP 500/)
+  await view.press({ text: 'Open in browser' })
+  assert.deepEqual(view.host.callsOf('shell.openExternal'), [{ url: ISSUES[0].url }])
+  await view.type({ label: 'Comment', type: 'Textarea' }, 'On it')
+  await view.press({ type: 'Button', text: 'Comment' })
+  assert.deepEqual(asked(view, 'issue.comment'), [{ instanceId: 'main', fullName: 'acme/storefront', number: 1, body: 'On it' }])
+  assert.ok(view.find({ text: /3 comments/ }))
+  await view.press({ text: 'Close issue' })
+  assert.ok(view.find({ text: 'Reopen issue' }))
+  await done(view)
+})
+
+test('starts a workspace from an issue', async () => {
+  const view = await open()
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  await view.press({ text: 'Start workspace' })
+  assert.equal(view.valueOf({ label: 'Project' }), 'p1')
+  assert.equal(view.valueOf({ label: 'Workspace name' }), '1-checkout-fails-with-a-coupon')
+  assert.match(String(view.valueOf({ label: 'Prompt' })), /HTTP 500/)
+  await view.select({ label: 'Agent' }, 'codex')
+  await view.press({ type: 'Button', text: 'Start' })
+  const [input] = asked(view, 'workspace.start')
+  assert.deepEqual([input.issueKey, input.projectId, input.agent], ['main:acme/storefront#1', 'p1', 'codex'])
+  assert.ok(view.find({ text: /Workspace 1-checkout-fails-with-a-coupon started/ }))
+  await view.post('links.changed', { 'main:acme/storefront#1': { workspaceId: 'w9', name: 'x' } })
+  await view.press({ text: 'Open workspace' })
+  assert.deepEqual(asked(view, 'workspace.open'), [{ issueKey: 'main:acme/storefront#1' }])
+  await done(view)
+})
+
+test('asks for a project when none has the repository', async () => {
+  const view = await open({ 'projects.list': { ok: true, value: [{ id: 'p2', name: 'Other', hostId: null, matches: false }] } })
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  await view.press({ text: 'Start workspace' })
+  assert.ok(view.find({ text: /No project in Orca has acme\/storefront/ }))
+  assert.equal(view.find({ type: 'Button', text: 'Start' })?.disabled, true)
+  await done(view)
+})
+
+test('connects an unknown server from the workspace', async () => {
+  const view = await open({ 'repo.lookup': { ok: true, value: { kind: 'unmatched', host: 'git.new.example', url: 'https://git.new.example' } } })
+  await view.press({ text: 'Connect' })
+  assert.equal(view.valueOf({ label: 'Server URL' }), 'https://git.new.example')
+  assert.equal(view.find({ label: 'Access token' })?.props.type, 'password')
+  await view.type({ label: 'Access token' }, 'abc')
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.deepEqual(asked(view, 'instances.connect'), [{ url: 'https://git.new.example', token: 'abc' }])
+  assert.ok(!JSON.stringify(view.persisted).includes('abc'))
+  await done(view)
+})
+
+test('disconnecting asks first', async () => {
+  const view = await open()
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  await view.press({ type: 'Button', text: 'Disconnect' })
+  assert.deepEqual(asked(view, 'instances.disconnect'), [])
+  assert.ok(view.find({ text: 'Delete its token from Orca?' }))
+  await view.press({ type: 'Button', text: 'Disconnect' })
+  assert.deepEqual(asked(view, 'instances.disconnect'), [{ id: INSTANCE.id }])
+  await done(view)
+})
+
+test('browses Codeberg without an account', async () => {
+  const view = await open({ 'repo.lookup': { ok: true, value: CODEBERG_REPO } })
+  assert.ok(view.find({ text: /forgejo\/forgejo · codeberg\.org/ }))
+  assert.equal(view.find({ label: 'Assigned to me' }), null)
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  assert.equal(view.find({ text: 'Close issue' }), null)
+  assert.ok(view.find({ text: 'Start workspace' }))
+  await done(view)
+})
+
+test('shows a failure and tries again', async () => {
+  let fail = true
+  const view = await open({
+    'issues.list': () => (fail ? { ok: false, error: 'git.example.com rejected the token.' } : { ok: true, value: { issues: ISSUES, total: 2, nextPage: null } })
+  })
+  assert.ok(view.find({ text: /rejected the token/ }))
+  fail = false
+  await view.press({ text: 'Try again' })
+  assert.ok(view.find({ text: /Checkout fails/ }))
+  await done(view)
+})

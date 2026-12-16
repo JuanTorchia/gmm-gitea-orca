@@ -1,0 +1,110 @@
+// The panel and worker contract, declared once. Types only: both sides import it.
+
+/** A Gitea or Forgejo server. The token is never here: only the worker reads it, from Orca's secrets. */
+export type Instance = {
+  id: string
+  /** Web address without a trailing slash, subpath included: `https://git.example.com/gitea`. */
+  url: string
+  /** `url` without the scheme, for display. */
+  label: string
+  /** The signed-in user, or null for anonymous access to public repositories. */
+  login: string | null
+  /** Where the server says SSH clones go, `host` or `host:port`, when it differs from the web host. */
+  sshHost: string | null
+}
+
+export type RepoRef = { instanceId: string; fullName: string }
+
+/** What the focused workspace's Git remotes point at. */
+export type RepoLookup =
+  | { kind: 'found'; repos: (RepoRef & { remote: string })[] }
+  /** A remote exists, but no connected server has its host. `url` is a guess to prefill the form. */
+  | { kind: 'unmatched'; host: string; url: string }
+  | { kind: 'no-remote' }
+  /** The workspace is on another machine, where the worker cannot read its Git remotes. */
+  | { kind: 'remote-host' }
+  | { kind: 'no-workspace' }
+
+export type IssueState = 'open' | 'closed'
+
+export type Issue = {
+  number: number
+  title: string
+  state: IssueState
+  url: string
+  author: string
+  labels: string[]
+  milestone: string | null
+  assignees: string[]
+  comments: number
+  /** Milliseconds since the epoch. */
+  updatedAt: number
+  repo: string
+}
+
+/** The text comes only with a single issue: a page of long ones would not fit in one answer. */
+export type IssueDetail = Issue & { body: string }
+
+export type IssueRef = RepoRef & { number: number }
+
+export type Scope = 'assigned' | 'created' | 'mentioned'
+
+/** One repository's issues, or with `scope` the signed-in user's issues across the server. */
+export type IssueQuery = {
+  instanceId: string
+  state: IssueState
+  search: string
+  page: number
+} & ({ repo: string; mine: boolean; labels: string[]; milestone: string | null } | { scope: Scope })
+
+export type IssuePage = {
+  issues: Issue[]
+  /** The server's count, or null when it cannot be trusted for this query. */
+  total: number | null
+  nextPage: number | null
+}
+
+export type Facets = { labels: string[]; milestones: string[] }
+
+export type ProjectOption = { id: string; name: string; hostId: string | null; matches: boolean }
+
+/** A workspace this plugin started, by `issueKey`. */
+export type WorkspaceLink = { workspaceId: string; name: string }
+export type Links = Record<string, WorkspaceLink>
+
+export type StartInput = {
+  issueKey: string
+  projectId: string
+  hostId: string | null
+  name: string
+  agent: string | null
+  prompt: string
+}
+
+/** Failures travel as values, so the panel always gets the message written for a person. */
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
+
+export const issueKey = (instanceId: string, issue: Pick<Issue, 'repo' | 'number'>): string =>
+  `${instanceId}:${issue.repo}#${issue.number}`
+
+declare module 'orca' {
+  interface PluginRequests {
+    'instances.list': { output: Result<Instance[]> }
+    'instances.connect': { input: { url: string; token: string }; output: Result<Instance> }
+    'instances.disconnect': { input: { id: string }; output: Result<null> }
+    'repo.lookup': { input: { workspaceId: string | null }; output: Result<RepoLookup> }
+    'issues.list': { input: IssueQuery; output: Result<IssuePage> }
+    'issues.facets': { input: RepoRef; output: Result<Facets> }
+    'issue.get': { input: IssueRef; output: Result<IssueDetail> }
+    'issue.comment': { input: IssueRef & { body: string }; output: Result<null> }
+    'issue.setState': { input: IssueRef & { state: IssueState }; output: Result<IssueDetail> }
+    'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
+    'links.list': { output: Result<Links> }
+    'workspace.start': { input: StartInput; output: Result<WorkspaceLink> }
+    'workspace.open': { input: { issueKey: string }; output: Result<null> }
+  }
+  interface PluginPanelEvents {
+    'instances.changed': Instance[]
+    'links.changed': Links
+  }
+}
