@@ -1,0 +1,120 @@
+// Git remotes and server addresses, with no I/O.
+import type { Instance, RepoRef } from './protocol'
+
+export const CODEBERG: Instance = {
+  id: 'codeberg',
+  url: 'https://codeberg.org',
+  label: 'codeberg.org',
+  login: null,
+  sshHost: null
+}
+
+export type Remote = {
+  name: string
+  /** As in URL.host: the port is there only when it is not the protocol's default. */
+  host: string
+  hostname: string
+  path: string
+  ssh: boolean
+}
+
+/** Hosts Orca already serves as task sources, or that never run Gitea. */
+const OTHER_FORGES = new Set(['github.com', 'ssh.github.com', 'gitlab.com', 'bitbucket.org', 'ssh.dev.azure.com', 'dev.azure.com'])
+
+export const isOtherForge = (hostname: string): boolean => OTHER_FORGES.has(hostname) || hostname.endsWith('.ghe.com')
+
+/** What a person typed, as a base URL; throws with a message for them. */
+export function normalizeBaseUrl(input: string): string {
+  const text = input.trim()
+  if (!text) throw new Error('Enter the server URL, such as https://git.example.com.')
+  let url: URL
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`)
+  } catch {
+    throw new Error('That is not a valid URL. Use something like https://git.example.com.')
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The server URL must start with https:// or http://.')
+  if (url.username || url.password) throw new Error('Leave the user name and password out of the URL, and use a token instead.')
+  return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '')
+}
+
+export const labelOf = (url: string): string => url.replace(/^https?:\/\//, '')
+
+/** Plain http sends the token unencrypted; on this computer that is fine. */
+export function isInsecure(url: string): boolean {
+  const match = /^http:\/\/(\[[^\]]+\]|[^/:]+)/i.exec(url.trim())
+  return match !== null && !/^(localhost|127(\.\d+){3}|\[::1\])$/i.test(match[1])
+}
+
+export function parseRemote(name: string, url: string): Remote | null {
+  const trimPath = (path: string) => path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
+  if (/^(https?|ssh|git\+ssh):\/\//i.test(url)) {
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      return null
+    }
+    const ssh = !/^https?:$/.test(parsed.protocol)
+    const host = ssh && parsed.port === '22' ? parsed.hostname : parsed.host
+    return { name, host: host.toLowerCase(), hostname: parsed.hostname.toLowerCase(), path: trimPath(decodeURIComponent(parsed.pathname)), ssh }
+  }
+  // scp-like: git@host:owner/repo.git. A single letter is a Windows drive.
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(?!\/\/)(.+)$/.exec(url)
+  return scp ? { name, host: scp[1].toLowerCase(), hostname: scp[1].toLowerCase(), path: trimPath(scp[2]), ssh: true } : null
+}
+
+/** Reads `git remote -v`: fetch URLs only, `origin` first, then `upstream`. */
+export function parseRemotes(output: string): Remote[] {
+  const rank = (name: string) => ['origin', 'upstream'].indexOf(name) >>> 0
+  return output
+    .split('\n')
+    .flatMap((line) => {
+      const match = /^(\S+)\t(.+) \(fetch\)/.exec(line)
+      const remote = match && parseRemote(match[1], match[2])
+      return remote ? [remote] : []
+    })
+    .sort((a, b) => rank(a.name) - rank(b.name))
+}
+
+const ownerAndRepo = (path: string): string | null => /^[^/]+\/[^/]+$/.exec(path)?.[0] ?? null
+
+/** The remote's repository on `instance`, with how sure the match is (lower is better). */
+function match(remote: Remote, instance: Instance): { fullName: string; rank: number } | null {
+  const base = new URL(instance.url)
+  if (!remote.ssh) {
+    const prefix = base.pathname.replace(/^\/|\/$/g, '')
+    if (remote.host !== base.host || (prefix && !remote.path.startsWith(`${prefix}/`))) return null
+    const fullName = ownerAndRepo(prefix ? remote.path.slice(prefix.length + 1) : remote.path)
+    return fullName ? { fullName, rank: 0 } : null
+  }
+  const fullName = ownerAndRepo(remote.path)
+  if (!fullName) return null
+  if (instance.sshHost === remote.host) return { fullName, rank: 0 }
+  // The port may come from ~/.ssh/config, so the host name alone still counts.
+  if (instance.sshHost?.replace(/:\d+$/, '') === remote.hostname) return { fullName, rank: 1 }
+  return base.hostname === remote.hostname ? { fullName, rank: 2 } : null
+}
+
+/** Each remote's repository on the servers that fit it best; a repository appears once. */
+export function matchRemotes(remotes: Remote[], instances: Instance[]): (RepoRef & { remote: string })[] {
+  const found: (RepoRef & { remote: string })[] = []
+  for (const remote of remotes) {
+    const hits = instances.flatMap((instance) => {
+      const hit = match(remote, instance)
+      return hit ? [{ ...hit, instanceId: instance.id }] : []
+    })
+    const best = Math.min(...hits.map((hit) => hit.rank))
+    for (const { instanceId, fullName, rank } of hits) {
+      const known = found.some((repo) => repo.instanceId === instanceId && sameRepo(repo.fullName, fullName))
+      if (rank === best && !known) found.push({ instanceId, fullName, remote: remote.name })
+    }
+  }
+  return found
+}
+
+/** Gitea owner and repository names ignore case. */
+export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+/** A first guess at the web address of an unknown server. */
+export const guessUrl = (remote: Remote): string => `https://${remote.ssh ? remote.hostname : remote.host}`

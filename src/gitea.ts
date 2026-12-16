@@ -1,0 +1,230 @@
+// The Gitea API as Forgejo and Codeberg also serve it. Runs in the worker: panels have no network.
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net'
+import type { Facets, Issue, IssueDetail, IssuePage, IssueQuery, IssueState } from './protocol'
+
+// Node's 250ms Happy Eyeballs default drops dual-stack hosts like Codeberg on >250ms RTT links.
+if (typeof setDefaultAutoSelectFamilyAttemptTimeout === 'function') setDefaultAutoSelectFamilyAttemptTimeout(2_000)
+
+const TIMEOUT_MS = 20_000
+const PAGE_SIZE = 30
+const FACET_PAGE_SIZE = 50
+const MAX_FACET_PAGES = 10
+/** How far one request looks when the server ignored the label filter. */
+const MAX_FILTERED_PAGES = 10
+
+export type Server = { url: string; token: string | null }
+
+export class GiteaError extends Error {
+  readonly status: number | null
+  constructor(message: string, status: number | null = null) {
+    super(message)
+    this.status = status
+  }
+}
+
+const TLS_CODES = /^(DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_|CERT_|ERR_TLS_)/
+
+function describeNetworkError(error: unknown, host: string): string {
+  if ((error as Error)?.name === 'TimeoutError') return `${host} did not answer in ${TIMEOUT_MS / 1000} seconds.`
+  const code = String((error as { cause?: { code?: unknown } })?.cause?.code ?? '')
+  if (TLS_CODES.test(code)) {
+    return `The certificate of ${host} is not trusted (${code}). For a private CA, start Orca with NODE_EXTRA_CA_CERTS or NODE_USE_SYSTEM_CA=1.`
+  }
+  return `Could not reach ${host}${code ? ` (${code})` : ''}. Check the URL and your connection.`
+}
+
+async function describeStatus(response: Response, server: Server): Promise<string> {
+  const { host } = new URL(server.url)
+  const detail = await response
+    .json()
+    .then((body: unknown) => String((body as { message?: unknown } | null)?.message ?? ''))
+    .catch(() => '')
+  const scopes = /required[^[]*\[([^\]]+)\]/.exec(detail)?.[1]
+  if (scopes) return `The token is missing a permission: ${scopes}. Create one that has it and connect again.`
+  if (response.status === 401) {
+    return server.token
+      ? `${host} rejected the token. It may have expired or been revoked: connect again with a new one.`
+      : `${host} asks for a token. Connect it to continue.`
+  }
+  if (response.status === 403) return `${host} does not allow this${detail ? `: ${detail}` : ' for this account'}.`
+  if (response.status === 404) {
+    return server.token
+      ? `Not found on ${host}. The repository may be private to another account, or have issues turned off.`
+      : `Not found on ${host}. If the repository is private, connect the server with a token.`
+  }
+  if (response.status === 429) return `${host} is limiting requests. Wait a moment and try again.`
+  return `${host} answered with HTTP ${response.status}${detail ? `: ${detail}` : ''}.`
+}
+
+type Params = Record<string, string | number | boolean | undefined>
+type Reply = { data: unknown; total: number | null; hasNext: boolean }
+
+async function request(server: Server, method: string, path: string, options: { params?: Params; body?: object } = {}): Promise<Reply> {
+  const url = new URL(`${server.url}/api/v1${path}`)
+  for (const [key, value] of Object.entries(options.params ?? {})) if (value !== undefined) url.searchParams.set(key, String(value))
+  const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': 'gmm-gitea-orca' }
+  if (server.token) headers.Authorization = `token ${server.token}`
+  if (options.body) headers['Content-Type'] = 'application/json'
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: options.body && JSON.stringify(options.body),
+      // Followed redirects could carry the token somewhere the person did not name.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    })
+  } catch (error) {
+    throw new GiteaError(describeNetworkError(error, url.host))
+  }
+  if (response.status >= 300 && response.status < 400) {
+    const { origin } = new URL(response.headers.get('location') ?? '', url)
+    throw new GiteaError(`${url.host} redirects to ${origin}. Connect with the final address instead.`, response.status)
+  }
+  if (!response.ok) throw new GiteaError(await describeStatus(response, server), response.status)
+  const count = response.headers.get('x-total-count')
+  try {
+    return {
+      data: await response.json(),
+      total: count === null ? null : Number(count),
+      hasNext: /rel="next"/.test(response.headers.get('link') ?? '')
+    }
+  } catch {
+    throw new GiteaError(`${url.host} did not answer like a Gitea or Forgejo server. Check the URL, including any subpath.`)
+  }
+}
+
+type RawIssue = {
+  number: number
+  title: string
+  body?: string | null
+  state: IssueState
+  html_url: string
+  user?: { login?: string } | null
+  labels?: { name: string }[] | null
+  milestone?: { title: string } | null
+  assignees?: { login: string }[] | null
+  comments?: number
+  updated_at: string
+  repository?: { full_name: string } | null
+}
+
+/** Orca does not draw Markdown over 64 KiB; a character takes up to three bytes. */
+const MAX_BODY = 20_000
+
+function toIssue(raw: RawIssue, repo?: string): Issue {
+  return {
+    number: raw.number,
+    title: raw.title,
+    state: raw.state,
+    url: raw.html_url,
+    author: raw.user?.login ?? 'unknown',
+    labels: (raw.labels ?? []).map((label) => label.name),
+    milestone: raw.milestone?.title ?? null,
+    assignees: (raw.assignees ?? []).map((user) => user.login),
+    comments: raw.comments ?? 0,
+    updatedAt: Date.parse(raw.updated_at),
+    repo: raw.repository?.full_name ?? repo ?? ''
+  }
+}
+
+function toDetail(raw: RawIssue, repo: string): IssueDetail {
+  const body = raw.body ?? ''
+  return { ...toIssue(raw, repo), body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n\n…` : body }
+}
+
+const repoPath = (fullName: string) => `/repos/${fullName.split('/').map(encodeURIComponent).join('/')}`
+
+export async function getLogin(server: Server): Promise<string> {
+  const { data } = await request(server, 'GET', '/user')
+  const login = (data as { login?: unknown } | null)?.login
+  if (typeof login !== 'string') throw new GiteaError(`${new URL(server.url).host} did not answer like a Gitea or Forgejo server.`)
+  return login
+}
+
+/** Checks that an anonymous address is a Gitea server. */
+export async function checkVersion(server: Server): Promise<void> {
+  const { data } = await request(server, 'GET', '/version')
+  if (typeof (data as { version?: unknown } | null)?.version !== 'string') {
+    throw new GiteaError(`${new URL(server.url).host} did not answer like a Gitea or Forgejo server.`)
+  }
+}
+
+/** The host the server puts in its SSH clone URLs, or null when no repository is visible. */
+export async function getSshUrl(server: Server): Promise<string | null> {
+  const { data } = await request(server, 'GET', '/repos/search', { params: { limit: 1 } })
+  return (data as { data?: { ssh_url?: string }[] | null } | null)?.data?.[0]?.ssh_url ?? null
+}
+
+async function readIssuePage(server: Server, login: string | null, query: IssueQuery, page: number): Promise<{ raw: RawIssue[]; total: number | null; hasNext: boolean }> {
+  const shared = { type: 'issues', state: query.state, q: query.search || undefined, page, limit: PAGE_SIZE }
+  const { data, total, hasNext } =
+    'scope' in query
+      ? await request(server, 'GET', '/repos/issues/search', { params: { ...shared, [query.scope]: true } })
+      : await request(server, 'GET', `${repoPath(query.repo)}/issues`, {
+          params: {
+            ...shared,
+            assigned_by: query.mine && login ? login : undefined,
+            labels: query.labels.join(',') || undefined,
+            milestones: query.milestone ?? undefined
+          }
+        })
+  return { raw: Array.isArray(data) ? (data as RawIssue[]) : [], total, hasNext }
+}
+
+export async function listIssues(server: Server, login: string | null, query: IssueQuery): Promise<IssuePage> {
+  const repo = 'scope' in query ? undefined : query.repo
+  const labels = 'scope' in query ? [] : query.labels
+  const issues: Issue[] = []
+  let total: number | null = null
+  let page = query.page
+  // A repository's issue list ignores a label it does not own, such as an organization's, and then
+  // answers with every issue. So labels are checked here too, reading on until a page fills up.
+  for (let read = 0; read < MAX_FILTERED_PAGES; read++, page++) {
+    const answer = await readIssuePage(server, login, query, page)
+    const matching = answer.raw.filter((raw) => labels.every((name) => raw.labels?.some((label) => label.name === name)))
+    issues.push(...matching.map((raw) => toIssue(raw, repo)))
+    total = matching.length === answer.raw.length ? answer.total : null
+    if (!answer.hasNext) return { issues, total, nextPage: null }
+    if (issues.length >= PAGE_SIZE || matching.length === answer.raw.length) break
+  }
+  return { issues, total, nextPage: page + 1 }
+}
+
+async function readNames(server: Server, path: string, field: 'name' | 'title', params: Params = {}): Promise<string[]> {
+  const names: string[] = []
+  for (let page = 1; page <= MAX_FACET_PAGES; page++) {
+    const { data, hasNext } = await request(server, 'GET', path, { params: { ...params, page, limit: FACET_PAGE_SIZE } })
+    const rows = Array.isArray(data) ? (data as Record<string, string>[]) : []
+    names.push(...rows.map((row) => row[field]))
+    if (!hasNext) break
+  }
+  return names
+}
+
+export async function listFacets(server: Server, fullName: string): Promise<Facets> {
+  const [owner] = fullName.split('/')
+  const [own, shared, milestones] = await Promise.all([
+    readNames(server, `${repoPath(fullName)}/labels`, 'name'),
+    // Fails when the owner is a person, or the token cannot read organizations: then there are none to offer.
+    readNames(server, `/orgs/${encodeURIComponent(owner)}/labels`, 'name').catch(() => []),
+    readNames(server, `${repoPath(fullName)}/milestones`, 'title', { state: 'all' })
+  ])
+  const sorted = (names: string[]) => [...new Set(names)].sort((a, b) => a.localeCompare(b))
+  return { labels: sorted([...own, ...shared]), milestones: sorted(milestones) }
+}
+
+export async function getIssue(server: Server, fullName: string, number: number): Promise<IssueDetail> {
+  const { data } = await request(server, 'GET', `${repoPath(fullName)}/issues/${number}`)
+  return toDetail(data as RawIssue, fullName)
+}
+
+export async function addComment(server: Server, fullName: string, number: number, body: string): Promise<void> {
+  await request(server, 'POST', `${repoPath(fullName)}/issues/${number}/comments`, { body: { body } })
+}
+
+export async function setState(server: Server, fullName: string, number: number, state: IssueState): Promise<IssueDetail> {
+  const { data } = await request(server, 'PATCH', `${repoPath(fullName)}/issues/${number}`, { body: { state } })
+  return toDetail(data as RawIssue, fullName)
+}

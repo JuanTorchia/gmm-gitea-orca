@@ -1,0 +1,45 @@
+name: Bug report
+description: Report something that did not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please never paste personal access tokens or private credentials here.
+  - type: input
+    id: orca-version
+    attributes:
+      label: Orca version
+      placeholder: e.g. 1.4.312
+    validations:
+      required: true
+  - type: input
+    id: forge-version
+    attributes:
+      label: Gitea / Forgejo version
+      placeholder: e.g. Gitea 1.26, Forgejo 13.0, or Codeberg
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: What happened and how to reproduce it
+      placeholder: Steps to reproduce, expected behavior, and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Plugin logs (optional)
+      description: Output of `orca plugin logs juantorchia.gmm-gitea` (remove any private URLs or names if needed).
+      render: text
