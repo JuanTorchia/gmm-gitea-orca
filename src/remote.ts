@@ -64,6 +64,21 @@ export function parseRemote(name: string, url: string): Remote | null {
   return scp ? { name, host: scp[1].toLowerCase(), hostname: scp[1].toLowerCase(), path: trimPath(scp[2]), ssh: true } : null
 }
 
+// With either slash, and as Windows APIs spell it: \\?\UNC\wsl.localhost\Ubuntu\...
+const WSL_PATH = /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?(?:wsl\.localhost|wsl\$)[\\/]/i
+
+/**
+ * Windows Git takes a folder inside WSL for someone else's and refuses to read it. Listing remotes
+ * runs nothing from the repository, so there the owner does not matter.
+ */
+export const gitRemoteArgs = (path: string): string[] => [
+  ...(WSL_PATH.test(path) ? ['-c', 'safe.directory=*'] : []),
+  '-C',
+  path,
+  'remote',
+  '-v'
+]
+
 /** Reads `git remote -v`: fetch URLs only, `origin` first, then `upstream`. */
 export function parseRemotes(output: string): Remote[] {
   const rank = (name: string) => ['origin', 'upstream'].indexOf(name) >>> 0

@@ -82,6 +82,8 @@ orca plugin install https://github.com/JuanTorchia/gmm-gitea-orca
 4. Focus any workspace whose Git remote points to a connected server (or Codeberg) to browse its issues, or open **My issues** to see tasks across all repositories.
 5. Select an issue, review its description, and click **Start workspace** to create a worktree and launch an agent with the issue prompt.
 
+> **WSL hosts and paired servers**: Orca does not list their projects to plugins, so **Start workspace** cannot offer them. Create those workspaces from Orca's sidebar.
+
 ---
 
 ## Security & permissions

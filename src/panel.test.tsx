@@ -145,6 +145,14 @@ test('asks for a project when none has the repository', async () => {
   await done(view)
 })
 
+test('says why a project on a WSL host is missing', async () => {
+  const view = await open({ 'projects.list': { ok: true, value: [] } })
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  await view.press({ text: 'Start workspace' })
+  assert.ok(view.find({ text: /does not show plugins the projects on WSL hosts or paired servers/ }))
+  await done(view)
+})
+
 test('connects an unknown server from the workspace', async () => {
   const view = await open({ 'repo.lookup': { ok: true, value: { kind: 'unmatched', host: 'git.new.example', url: 'https://git.new.example' } } })
   await view.press({ text: 'Connect' })
