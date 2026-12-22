@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as gitea from './gitea'
 import type { Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
-import { CODEBERG, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
+import { CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
 
 const INSTANCES = 'instances'
 const LINKS = 'links'
@@ -15,7 +15,7 @@ const tokenKey = (id: string) => `token.${id}`
 /** Never rejects: a folder without Git, or one that is gone, has no remotes. */
 function readRemotes(path: string): Promise<Remote[]> {
   return new Promise((resolve) => {
-    execFile('git', ['-C', path, 'remote', '-v'], { timeout: GIT_TIMEOUT_MS }, (error, stdout) =>
+    execFile('git', gitRemoteArgs(path), { timeout: GIT_TIMEOUT_MS }, (error, stdout) =>
       resolve(error ? [] : parseRemotes(stdout))
     )
   })

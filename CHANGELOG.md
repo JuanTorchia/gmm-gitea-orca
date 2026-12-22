@@ -4,6 +4,13 @@ All notable changes to **GMM Gitea & Forgejo Issues** are documented in this fil
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Read the remotes of projects opened through a `\\wsl.localhost\` or `\\wsl$\` path on Windows, where Git can refuse the folder because another user owns it.
+- When no project matches, **Start workspace** now says that Orca does not show plugins the projects on WSL hosts or paired servers.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

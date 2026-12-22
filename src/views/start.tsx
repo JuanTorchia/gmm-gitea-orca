@@ -41,9 +41,15 @@ export function StartView() {
             onChange={(projectId) => updateStart({ projectId })}
           />
           {form.error === null && !projects.some((project) => project.matches) ? (
-            <Text size="xs" tone="warning">
-              {`No project in Orca has ${target.issue.repo} as a remote. Add it to Orca, or choose another project.`}
-            </Text>
+            <Stack gap="xs">
+              <Text size="xs" tone="warning">
+                {`No project in Orca has ${target.issue.repo} as a remote. Add it to Orca, or choose another project.`}
+              </Text>
+              <Text size="xs" muted>
+                Orca does not show plugins the projects on WSL hosts or paired servers. If yours is on one, create the workspace from Orca's
+                sidebar.
+              </Text>
+            </Stack>
           ) : null}
         </Stack>
       ) : (

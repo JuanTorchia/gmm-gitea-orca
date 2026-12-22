@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Instance } from './protocol'
-import { CODEBERG, isInsecure, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes } from './remote'
+import { CODEBERG, gitRemoteArgs, isInsecure, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes } from './remote'
 
 const server = (id: string, url: string, sshHost: string | null = null): Instance => ({ id, url, label: id, login: 'juan', sshHost })
 const names = (remote: string, ...instances: Instance[]) =>
@@ -62,4 +62,13 @@ test('tells servers on one host apart by port, subpath and SSH port', () => {
 
 test('finds a server whose SSH host differs from its web host', () => {
   assert.deepEqual(names('git@ssh.example.com:acme/app.git', server('s', 'https://git.example.com', 'ssh.example.com')), ['s acme/app'])
+})
+
+test('trusts a folder in WSL, which Windows Git sees as owned by someone else', () => {
+  for (const path of ['\\\\wsl.localhost\\Ubuntu\\home\\me\\app', '\\\\WSL$\\Ubuntu\\home\\me\\app', '//wsl.localhost/Ubuntu/home/me/app', '\\\\?\\UNC\\wsl.localhost\\Ubuntu\\app']) {
+    assert.deepEqual(gitRemoteArgs(path), ['-c', 'safe.directory=*', '-C', path, 'remote', '-v'])
+  }
+  for (const path of ['C:\\src\\app', '/home/me/app', '\\\\nas\\wsl$\\app', '/srv/wsl.localhost/app']) {
+    assert.deepEqual(gitRemoteArgs(path), ['-C', path, 'remote', '-v'])
+  }
 })
