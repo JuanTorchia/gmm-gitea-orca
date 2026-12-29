@@ -4,7 +4,18 @@ All notable changes to **GMM Gitea & Forgejo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
+
+### Updating from 0.1.0
+
+Orca asks you to approve this update, and keeps 0.1.0 running until you do. It adds two things:
+
+- **Show desktop notifications** (`notifications:show`), to tell you when CI or a mirror starts failing and when it works again.
+- **A status bar item**, which shows how many of the workflows and mirrors you watch are failing. It appears once you watch a repository.
+
+**Notifications are off.** You turn them on for each repository in **Actions**, with **Notify me about this repository**. Until then the plugin shows none and makes no periodic requests. The rest of the plugin works the same without them. Because of the status bar item, Orca keeps the plugin's worker running while the plugin is enabled.
+
+Your servers, tokens and started workspaces are kept.
 
 ### Added
 
@@ -14,7 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Fix with an agent** on a failed run: starts an agent with the failed jobs and their logs, in the current workspace or in a new one from the run's branch.
 - The state of the repository's push mirrors, with the error of one that fails.
 - **New issue**, on servers where you allow changes.
-- **Notify me about this repository**, off by default: a notification when CI or a mirror starts failing and when it works again, and the count in the status bar. It needs the new `notifications:show` capability.
+- **Notify me about this repository**, off by default: a notification when CI or a mirror starts failing and when it works again, and the count in the status bar.
 
 ### Changed
 

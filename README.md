@@ -38,9 +38,9 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 - **Fix a failed run with an agent** — start an agent with the failed jobs and the end of their logs, in the current workspace when it is on that branch, or in a new workspace from it. You read and edit the prompt first.
 - **Start workspace from an issue** — auto-matches the repository to your Orca Git project, generates a clean workspace name (e.g. `12-fix-login-timeout`), prepares an editable prompt with the issue title, body, link, labels, and milestone inside a safe Markdown fence, and launches your preferred agent (or opens a workspace without an agent). Started issues show a **Workspace started** badge and jump straight to **Open workspace**.
 
-| Repository issues & My issues | Issue details & Start workspace | Multi-instance servers |
-| --- | --- | --- |
-| ![Repository issues and My issues views](docs/images/panel-issues.png) | ![Issue details and Start workspace flow](docs/images/start-workspace.png) | ![Servers connection view](docs/images/servers.png) |
+| Repository issues & My issues | Issue details & Start workspace | Actions & failed runs | Multi-instance servers |
+| --- | --- | --- | --- |
+| ![Repository issues and My issues views](docs/images/panel-issues.png) | ![Issue details and Start workspace flow](docs/images/start-workspace.png) | ![Actions runs and a failed run with its log](docs/images/actions.png) | ![Servers connection view](docs/images/servers.png) |
 
 ---
 
@@ -75,6 +75,10 @@ Or from a terminal:
 ```sh
 orca plugin install https://github.com/JuanTorchia/gmm-gitea-orca
 ```
+
+### Updating from 0.1
+
+Orca asks you to approve the update because it adds desktop notifications and a status bar item, and keeps the old version running until you do. Notifications are off until you turn them on for a repository in **Actions**. Your servers and tokens are kept.
 
 ---
 
@@ -138,7 +142,7 @@ This plugin runs with the `trusted-worker` execution profile so its Node.js work
 | `workspace:write` | Open an already-started workspace from an issue or run |
 | `workspace:create` | Create a new worktree/workspace from an issue or run |
 | `agent:launch` | Start your chosen coding agent with the prompt you reviewed, in a new workspace or the current one |
-| `notifications:show` | Tell you when CI or a mirror of a repository you chose to watch starts failing or works again |
+| `notifications:show` | Tell you when CI or a mirror of a repository you chose to watch starts failing or works again. Off until you turn it on for that repository |
 
 The status bar item makes Orca keep the plugin's worker running while the plugin is enabled, instead of stopping it when idle. It asks the servers of the repositories you watch once a minute, and nothing when you watch none.
 
