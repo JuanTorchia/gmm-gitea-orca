@@ -346,6 +346,11 @@ export async function disconnect(id: string): Promise<void> {
   if (!answer.ok) set(connectError, answer.error)
 }
 
+export async function allowChanges(id: string, allow: boolean): Promise<void> {
+  const answer = await ask(plugin.request('instances.allowChanges', { id, allow }))
+  if (!answer.ok) set(connectError, answer.error)
+}
+
 function useInstances(list: Instance[]): void {
   set(instances, list)
   // A server that came or went changes what both tabs can show.

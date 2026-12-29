@@ -78,7 +78,9 @@ async function describeStatus(response: Response, server: Server): Promise<strin
 type Params = Record<string, string | number | boolean | undefined>
 type Reply = { data: unknown; total: number | null; hasNext: boolean }
 
-export async function request(server: Server, method: string, path: string, options: { params?: Params; body?: object } = {}): Promise<Reply> {
+type RequestOptions = { params?: Params; body?: object; range?: string }
+
+async function send(server: Server, method: string, path: string, options: RequestOptions): Promise<Response> {
   const url = new URL(`${server.url}/api/v1${path}`)
   for (const [key, value] of Object.entries(options.params ?? {})) if (value !== undefined) url.searchParams.set(key, String(value))
   const headers: Record<string, string> = {
@@ -88,6 +90,7 @@ export async function request(server: Server, method: string, path: string, opti
   }
   if (server.token) headers.Authorization = `token ${server.token}`
   if (options.body) headers['Content-Type'] = 'application/json'
+  if (options.range) headers.Range = options.range
   let response: Response
   try {
     response = await fetch(url, {
@@ -105,6 +108,34 @@ export async function request(server: Server, method: string, path: string, opti
     throw new GiteaError(describeRedirect(response, url, server), response.status)
   }
   if (!response.ok) throw new GiteaError(await describeStatus(response, server), response.status)
+  return response
+}
+
+/** The last `bytes` of a text, however long it is, and whether there was more before. */
+export async function readTail(server: Server, path: string, bytes: number, params: Params = {}): Promise<{ text: string; cut: boolean }> {
+  const response = await send(server, 'GET', path, { params, range: `bytes=-${bytes}` }).catch((error) => {
+    // An empty text has no last bytes to give.
+    if (error instanceof GiteaError && error.status === 416) return null
+    throw error
+  })
+  let tail = Buffer.alloc(0)
+  let cut = response?.status === 206 && !/^bytes 0-/.test(response.headers.get('content-range') ?? '')
+  try {
+    // A server without ranges sends all of it.
+    for await (const chunk of (response?.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+      const joined = Buffer.concat([tail, chunk])
+      cut ||= joined.length > bytes
+      tail = joined.subarray(-bytes)
+    }
+  } catch (error) {
+    throw new GiteaError(describeNetworkError(error, new URL(server.url).host))
+  }
+  return { text: tail.toString('utf8'), cut }
+}
+
+export async function request(server: Server, method: string, path: string, options: RequestOptions = {}): Promise<Reply> {
+  const response = await send(server, method, path, options)
+  if (response.status === 204) return { data: null, total: null, hasNext: false }
   const count = response.headers.get('x-total-count')
   try {
     return {
@@ -113,7 +144,7 @@ export async function request(server: Server, method: string, path: string, opti
       hasNext: /rel="next"/.test(response.headers.get('link') ?? '')
     }
   } catch {
-    throw new GiteaError(`${url.host} did not answer like a Gitea or Forgejo server. Check the URL, including any subpath.`)
+    throw new GiteaError(`${new URL(server.url).host} did not answer like a Gitea or Forgejo server. Check the URL, including any subpath.`)
   }
 }
 

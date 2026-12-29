@@ -29,7 +29,7 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 - **Repository issues & filters** — filter by **Open / Closed**, **Assigned to me**, multiple **labels** (including organization-level labels), **milestone**, and full-text search, with pagination.
 - **All my issues across repositories** — switch to the **My issues** tab to see issues **Assigned to me**, **Created by me**, or **Mentioning me** across every repository on a server.
 - **Issue details & quick actions** — render Markdown bodies, view labels, milestone, assignees, and comment count, open the issue in your browser, post comments, and close or reopen issues directly from the sidebar.
-- **Actions** — see the CI runs of the focused branch and its open pull request, or of the whole repository, with their jobs and the state of the runners.
+- **Actions** — see the CI runs of the focused branch and its open pull request, or of the whole repository, with their jobs, the log of a failed one and the state of the runners. Run them again or cancel them once you allow changes for that server.
 - **Start workspace from an issue** — auto-matches the repository to your Orca Git project, generates a clean workspace name (e.g. `12-fix-login-timeout`), prepares an editable prompt with the issue title, body, link, labels, and milestone inside a safe Markdown fence, and launches your preferred agent (or opens a workspace without an agent). Started issues show a **Workspace started** badge and jump straight to **Open workspace**.
 
 | Repository issues & My issues | Issue details & Start workspace | Multi-instance servers |
@@ -107,8 +107,11 @@ The panel asks the server for its version and shows only what that version can a
 | --- | --- | --- |
 | Runs of a branch, pull request or repository | 12 | 1.25 |
 | Jobs of a run | 16 (from 12, only the jobs that started) | 1.25 |
+| Logs | 16 (only the failed step, from 17) | 1.25 |
+| Cancel a run | 16 | 28 |
+| Run again, all of it or one job | 17 | 1.26 |
 
-`read:repository` is enough to read all of it. Runners are shown only to administrators of the repository.
+`read:repository` is enough to read all of it. Runners are shown only to the owner of the repository. Running again and cancelling need `write:repository`, and stay off until you turn on **Allow changes from this panel** for that server under **Servers**.
 
 ---
 
@@ -118,6 +121,7 @@ This plugin runs with the `trusted-worker` execution profile so its Node.js work
 
 - **Tokens and access headers stay in Orca's OS keyring** (`secrets:own`). The plugin refuses to save them when no system keyring is available, never puts them in plugin storage or logs, and never sends saved ones to the UI panel. They go only to the server they were saved for: redirects are not followed.
 - **Custom CA certificates**: for self-hosted instances behind a private CA, start Orca with `NODE_EXTRA_CA_CERTS` or `NODE_USE_SYSTEM_CA=1`.
+- **Logs**: only the end of a log is read. Terminal codes and invisible characters are removed, and what looks like a secret is masked. That is a second net under the server's own masking, not a guarantee.
 - **Prompt safety**: issue titles and bodies are wrapped in a dynamically sized Markdown fence and editable before launching an agent.
 
 | Capability | Why it is requested |

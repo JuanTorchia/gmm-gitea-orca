@@ -357,17 +357,19 @@ test('reads the runs and jobs of a Gitea server', async () => {
   }
   const [run] = value(await worker.request('runs.list', runQuery(instance.id, { failed: true }))).runs
   assert.deepEqual([run.number, run.workflow, run.branch, run.pull, run.status], [9, 'ci.yml', null, 7, 'failure'])
+  routes['GET /api/v1/repos/acme/app/actions/runs/3'] = () => ({ body: { ...raw, id: 3, status: 'in_progress', conclusion: null } })
   routes['GET /api/v1/repos/acme/app/actions/runs/3/jobs'] = () => ({
     body: { jobs: [{ id: 1, name: 'test', status: 'completed', conclusion: 'failure', steps: [{ number: 0, name: 'Unit', status: 'completed', conclusion: 'failure' }] }], total_count: 1 }
   })
-  const list = value(await worker.request('run.jobs', { instanceId: instance.id, fullName: 'acme/app', id: 3, number: 9 }))
+  const list = value(await worker.request('run.get', { instanceId: instance.id, fullName: 'acme/app', id: 3 }))
   assert.deepEqual(list.jobs, [{ id: 1, name: 'test', status: 'failure', steps: [{ number: 0, name: 'Unit', status: 'failure' }] }])
-  assert.equal(list.partial, false)
+  assert.deepEqual([list.partial, list.run.status], [false, 'running'])
 })
 
 test('finds the jobs of a run among the tasks when the server has no jobs', async () => {
   const { worker, instance } = await connected()
   version('15.0.3+gitea-1.22.0')
+  routes['GET /api/v1/repos/acme/app/actions/runs/52'] = () => ({ body: forgejoRun(52, { index_in_repo: 2 }) })
   routes['GET /api/v1/repos/acme/app/actions/tasks'] = () => ({
     body: {
       workflow_runs: [
@@ -378,9 +380,60 @@ test('finds the jobs of a run among the tasks when the server has no jobs', asyn
       ]
     }
   })
-  const list = value(await worker.request('run.jobs', { instanceId: instance.id, fullName: 'acme/app', id: 52, number: 2 }))
+  const list = value(await worker.request('run.get', { instanceId: instance.id, fullName: 'acme/app', id: 52 }))
   assert.deepEqual(list.jobs.map((job) => [job.name, job.status]), [['build', 'success'], ['test', 'success']])
   assert.deepEqual([list.partial, list.server], [true, 'Forgejo 15.0.3'])
+})
+
+test("reads the failed step's log, or the end of the job's", async () => {
+  const { worker, instance } = await connected()
+  const ask = () => worker.request('job.log', { instanceId: instance.id, fullName: 'acme/app', jobId: 4 })
+  version('17.0.5+gitea-1.22.0')
+  routes['GET /api/v1/repos/acme/app/actions/jobs/4'] = () => ({
+    body: { id: 4, name: 'test', status: 'failure', steps: [{ number: 1, name: 'Install', status: 'success' }, { number: 2, name: 'Unit', status: 'failure' }] }
+  })
+  routes['GET /api/v1/repos/acme/app/actions/jobs/4/logs'] = ({ url: at }) =>
+    at.searchParams.get('step') === '2' ? { body: `2026-12-29T03:49:27.77Z expected 3 ${TOKEN}\n` } : { status: 416 }
+  assert.deepEqual(value(await ask()), { text: 'expected 3 ***', cut: false, step: 'Unit' })
+  delete routes['GET /api/v1/repos/acme/app/actions/jobs/4/logs']
+  assert.match(failure(await ask()), /no log for this job/)
+})
+
+test('reads only the end of a long log, with or without ranges', async () => {
+  const { worker, instance } = await connected()
+  version('1.27.2')
+  const long = Array.from({ length: 60_000 }, (_, at) => `line ${at}`).join('\n')
+  const ask = async () => value(await worker.request('job.log', { instanceId: instance.id, fullName: 'acme/app', jobId: 4 }))
+  routes['GET /api/v1/repos/acme/app/actions/jobs/4/logs'] = () => ({ body: long })
+  const whole = await ask()
+  routes['GET /api/v1/repos/acme/app/actions/jobs/4/logs'] = ({ headers }) => {
+    const bytes = Number(/^bytes=-(\d+)$/.exec(headers.range ?? '')?.[1])
+    return { status: 206, body: long.slice(-bytes), headers: { 'Content-Range': `bytes ${long.length - bytes}-${long.length - 1}/${long.length}` } }
+  }
+  assert.deepEqual(await ask(), whole)
+  assert.ok(whole.cut && whole.text.length <= 16_000 && whole.text.endsWith('line 59999'))
+  assert.equal(whole.step, null)
+})
+
+test('changes a run only after the person allows it, and keeps that when connecting again', async () => {
+  const { worker, instance } = await connected()
+  const ref = { instanceId: instance.id, fullName: 'acme/app', id: 3 }
+  version('17.0.5+gitea-1.22.0')
+  assert.match(failure(await worker.request('run.rerun', { ...ref, jobId: null })), /Changes are off/)
+  assert.match(failure(await worker.request('run.cancel', ref)), /Changes are off/)
+  assert.ok(seen.every((request) => request.method === 'GET'))
+
+  value(await worker.request('instances.allowChanges', { id: instance.id, allow: true }))
+  assert.equal(value(await worker.request('instances.connect', { url, token: TOKEN })).allowChanges, true)
+  for (const path of ['runs/3/rerun', 'jobs/4/rerun', 'runs/3/cancel']) routes[`POST /api/v1/repos/acme/app/actions/${path}`] = () => ({ status: 204, body: '' })
+  value(await worker.request('run.rerun', { ...ref, jobId: null }))
+  value(await worker.request('run.rerun', { ...ref, jobId: 4 }))
+  value(await worker.request('run.cancel', ref))
+  routes['POST /api/v1/repos/acme/app/actions/runs/3/cancel'] = () => ({
+    status: 403,
+    body: { message: 'token does not have at least one of required scope(s): [write:repository]' }
+  })
+  assert.match(failure(await worker.request('run.cancel', ref)), /missing a permission: write:repository/)
 })
 
 test('says what a server without Actions runs needs', async () => {

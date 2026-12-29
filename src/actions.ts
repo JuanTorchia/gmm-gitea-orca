@@ -1,11 +1,15 @@
 // Actions runs and jobs. Gitea and Forgejo grew these endpoints apart, so both shapes are read here.
-import { GiteaError, repoPath, request, type Server } from './gitea'
-import type { ActionsFeatures, Job, JobList, Pull, Run, RunPage, RunQuery, Runner, RunStatus, Step } from './protocol'
+import { GiteaError, readTail, repoPath, request, type Server } from './gitea'
+import { cleanLog } from './log'
+import type { ActionsFeatures, Job, JobList, JobLog, Pull, Run, RunPage, RunQuery, Runner, RunStatus, Step } from './protocol'
 
 const PAGE_SIZE = 20
 const TASK_PAGE_SIZE = 50
 /** How far back the jobs of a run are looked for on servers that only list the repository's tasks. */
 const MAX_TASK_PAGES = 4
+/** Failed jobs whose steps are asked for one by one. */
+const MAX_DETAILS = 5
+const LOG_BYTES = 128 * 1024
 
 export type Version = { name: 'Forgejo' | 'Gitea'; text: string; features: ActionsFeatures }
 
@@ -14,10 +18,11 @@ export function readVersion(text: string): Version {
   const [major = 0, minor = 0] = text.split('.').map((part) => Number.parseInt(part, 10) || 0)
   // Forgejo names the Gitea it is compatible with after a plus sign: 15.0.3+gitea-1.22.0.
   if (text.includes('+gitea-')) {
-    return { name: 'Forgejo', text: text.split('+')[0], features: { runs: major >= 12, jobs: major >= 16 } }
+    return { name: 'Forgejo', text: text.split('+')[0], features: { runs: major >= 12, jobs: major >= 16, logs: major >= 16, cancel: major >= 16, rerun: major >= 17 } }
   }
-  const from = (since: number) => major > 1 || minor >= since
-  return { name: 'Gitea', text, features: { runs: from(25), jobs: from(25) } }
+  // After 1.27 comes 28.0.
+  const from = (since: number) => (major > 1 ? major : minor) >= since
+  return { name: 'Gitea', text, features: { runs: from(25), jobs: from(25), logs: from(25), cancel: from(28), rerun: from(26) } }
 }
 
 export async function getVersion(server: Server): Promise<Version> {
@@ -161,13 +166,60 @@ async function listTasks(server: Server, fullName: string, run: Pick<Run, 'numbe
   return [...jobs.values()].reverse()
 }
 
-export async function listJobs(server: Server, version: Version, fullName: string, run: Pick<Run, 'id' | 'number'>): Promise<JobList> {
+const knowsSteps = ({ name, features }: Version): boolean => name === 'Forgejo' && features.rerun
+
+/** Forgejo lists jobs without their steps, and gives those with a single job since 17. */
+async function readJob(server: Server, fullName: string, id: number): Promise<Job> {
+  const { data } = await request(server, 'GET', `${repoPath(fullName)}/actions/jobs/${id}`)
+  return toJob(data as RawJob)
+}
+
+async function listJobs(server: Server, version: Version, fullName: string, id: number): Promise<Job[]> {
+  const { data } = await request(server, 'GET', `${repoPath(fullName)}/actions/runs/${id}/jobs`, { params: { limit: 50 } })
+  const jobs = ((Array.isArray(data) ? data : ((data as { jobs?: unknown } | null)?.jobs ?? [])) as RawJob[]).map(toJob)
+  if (!knowsSteps(version)) return jobs
+  const failed = jobs.filter((job) => job.status === 'failure').slice(0, MAX_DETAILS)
+  const details = await Promise.all(failed.map((job) => readJob(server, fullName, job.id).catch(() => job)))
+  return jobs.map((job) => details.find((detail) => detail.id === job.id) ?? job)
+}
+
+export async function getRun(server: Server, version: Version, fullName: string, id: number): Promise<JobList> {
   const { name, text, features } = version
-  const shared = { server: `${name} ${text}`, features }
-  if (!features.jobs) return { ...shared, jobs: await listTasks(server, fullName, run), partial: true }
-  const { data } = await request(server, 'GET', `${repoPath(fullName)}/actions/runs/${run.id}/jobs`, { params: { limit: 50 } })
-  const rows = (Array.isArray(data) ? data : ((data as { jobs?: unknown } | null)?.jobs ?? [])) as RawJob[]
-  return { ...shared, jobs: rows.map(toJob), partial: false }
+  const { data } = await request(server, 'GET', `${repoPath(fullName)}/actions/runs/${id}`)
+  const run = toRun(data as RawRun)
+  const jobs = await (features.jobs ? listJobs(server, version, fullName, id) : listTasks(server, fullName, run))
+  return { run, jobs, partial: !features.jobs, server: `${name} ${text}`, features }
+}
+
+/** The end of a job's log: of the step that failed when the server can tell it apart, else of the whole job. */
+export async function getLog(server: Server, version: Version, fullName: string, jobId: number): Promise<JobLog> {
+  const path = `${repoPath(fullName)}/actions/jobs/${jobId}/logs`
+  // What the server masks are its own secrets; these are ours.
+  const known = [server.token ?? '', ...server.headers.map(({ value }) => value)]
+  const step = knowsSteps(version) ? (await readJob(server, fullName, jobId)).steps.find((entry) => entry.status === 'failure') : undefined
+  try {
+    if (step) {
+      const tail = await readTail(server, path, LOG_BYTES, { step: step.number })
+      const log = cleanLog(tail.text, tail.cut, known)
+      if (log.text) return { ...log, step: step.name }
+    }
+    const tail = await readTail(server, path, LOG_BYTES)
+    return { ...cleanLog(tail.text, tail.cut, known), step: null }
+  } catch (error) {
+    if (error instanceof GiteaError && error.status === 404) throw new GiteaError('The server has no log for this job. It may have expired, or the job never started.', 404)
+    throw error
+  }
+}
+
+/** Runs all of it again, or one job and those that need it. */
+export async function rerun(server: Server, { name }: Version, fullName: string, runId: number, jobId: number | null): Promise<void> {
+  const run = `${repoPath(fullName)}/actions/runs/${runId}`
+  const job = name === 'Forgejo' ? `${repoPath(fullName)}/actions/jobs/${jobId}` : `${run}/jobs/${jobId}`
+  await request(server, 'POST', `${jobId === null ? run : job}/rerun`)
+}
+
+export async function cancel(server: Server, fullName: string, runId: number): Promise<void> {
+  await request(server, 'POST', `${repoPath(fullName)}/actions/runs/${runId}/cancel`)
 }
 
 /** The runners that can take this repository's jobs; none when the token may not see them. */

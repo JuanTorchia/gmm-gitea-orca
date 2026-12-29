@@ -108,7 +108,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Only helps to recognize SSH remotes on another host name, so a token without the scope still connects.
     const sshUrl = await gitea.getSshUrl(server).catch(() => null)
     const id = known?.id ?? (url === CODEBERG.url ? CODEBERG.id : crypto.randomUUID())
-    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null, headerNames: headers.map(({ name }) => name) }
+    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null, headerNames: headers.map(({ name }) => name), ...(known?.allowChanges ? { allowChanges: true } : {}) }
     if (token) await orca.secrets.set(tokenKey(id), token)
     else await orca.secrets.delete(tokenKey(id))
     if (headers.length > 0) await orca.secrets.set(headersKey(id), JSON.stringify(headers))
@@ -123,6 +123,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.secrets.delete(headersKey(id))
     await saveInstances((await saved()).filter((instance) => instance.id !== id))
     return null
+  }
+
+  async function allowChanges(id: string, allow: boolean): Promise<null> {
+    await saveInstances((await saved()).map((instance) => (instance.id === id ? { ...instance, allowChanges: allow } : instance)))
+    return null
+  }
+
+  /** For what changes a server: refuses until the person allows it there. */
+  async function openForChanges(id: string): Promise<{ server: gitea.Server; version: actions.Version }> {
+    const { instance } = await open(id)
+    if (!instance.allowChanges) throw new Error(`Changes are off for ${instance.label}. Turn them on under Servers.`)
+    return openActions(id)
   }
 
   async function lookup(workspaceId: string | null): Promise<RepoLookup> {
@@ -217,6 +229,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('instances.list', () => settle(instances))
   orca.panels.handle('instances.connect', (input) => settle(() => connect(input)))
   orca.panels.handle('instances.disconnect', ({ id }) => settle(() => disconnect(id)))
+  orca.panels.handle('instances.allowChanges', ({ id, allow }) => settle(() => allowChanges(id, allow)))
   orca.panels.handle('repo.lookup', ({ workspaceId }) => settle(() => lookup(workspaceId)))
   orca.panels.handle('issues.list', (query) =>
     settle(async () => {
@@ -245,10 +258,30 @@ export default function activate(orca: OrcaWorkerApi): void {
       return actions.listRuns(server, version, query)
     })
   )
-  orca.panels.handle('run.jobs', ({ instanceId, fullName, id, number }) =>
+  orca.panels.handle('run.get', ({ instanceId, fullName, id }) =>
     settle(async () => {
       const { server, version } = await openActions(instanceId)
-      return actions.listJobs(server, version, fullName, { id, number })
+      return actions.getRun(server, version, fullName, id)
+    })
+  )
+  orca.panels.handle('job.log', ({ instanceId, fullName, jobId }) =>
+    settle(async () => {
+      const { server, version } = await openActions(instanceId)
+      return actions.getLog(server, version, fullName, jobId)
+    })
+  )
+  orca.panels.handle('run.rerun', ({ instanceId, fullName, id, jobId }) =>
+    settle(async () => {
+      const { server, version } = await openForChanges(instanceId)
+      await actions.rerun(server, version, fullName, id, jobId)
+      return null
+    })
+  )
+  orca.panels.handle('run.cancel', ({ instanceId, fullName, id }) =>
+    settle(async () => {
+      const { server } = await openForChanges(instanceId)
+      await actions.cancel(server, fullName, id)
+      return null
     })
   )
   orca.panels.handle('runners.list', ({ instanceId, fullName }) => settle(async () => actions.listRunners((await open(instanceId)).server, fullName)))

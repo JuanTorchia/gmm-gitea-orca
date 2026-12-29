@@ -13,6 +13,8 @@ export type Instance = {
   sshHost: string | null
   /** Names of the headers sent to pass a proxy in front of the server. Their values stay with the token. */
   headerNames?: string[]
+  /** Whether the person lets the panel change things on this server beyond comments and closing issues. */
+  allowChanges?: boolean
 }
 
 export type Header = { name: string; value: string }
@@ -103,9 +105,10 @@ export type Step = { number: number; name: string; status: RunStatus }
 export type Job = { id: number; name: string; status: RunStatus; steps: Step[] }
 
 /** What the server's version can answer about Actions. */
-export type ActionsFeatures = { runs: boolean; jobs: boolean }
+export type ActionsFeatures = { runs: boolean; jobs: boolean; logs: boolean; cancel: boolean; rerun: boolean }
 
 export type JobList = {
+  run: Run
   jobs: Job[]
   /** Jobs that never started are missing: this server only lists the ones a runner took. */
   partial: boolean
@@ -113,6 +116,11 @@ export type JobList = {
   server: string
   features: ActionsFeatures
 }
+
+/** `step` names the step it belongs to, or is null for the whole job's. */
+export type JobLog = { text: string; cut: boolean; step: string | null }
+
+export type RunRef = RepoRef & { id: number }
 
 export type Runner = { name: string; status: 'idle' | 'busy' | 'offline' }
 
@@ -142,6 +150,7 @@ declare module 'orca' {
     'instances.list': { output: Result<Instance[]> }
     'instances.connect': { input: ConnectInput; output: Result<Instance> }
     'instances.disconnect': { input: { id: string }; output: Result<null> }
+    'instances.allowChanges': { input: { id: string; allow: boolean }; output: Result<null> }
     'repo.lookup': { input: { workspaceId: string | null }; output: Result<RepoLookup> }
     'issues.list': { input: IssueQuery; output: Result<IssuePage> }
     'issues.facets': { input: RepoRef; output: Result<Facets> }
@@ -149,7 +158,10 @@ declare module 'orca' {
     'issue.comment': { input: IssueRef & { body: string }; output: Result<null> }
     'issue.setState': { input: IssueRef & { state: IssueState }; output: Result<IssueDetail> }
     'runs.list': { input: RunQuery; output: Result<RunPage> }
-    'run.jobs': { input: RepoRef & { id: number; number: number }; output: Result<JobList> }
+    'run.get': { input: RunRef; output: Result<JobList> }
+    'job.log': { input: RepoRef & { jobId: number }; output: Result<JobLog> }
+    'run.rerun': { input: RunRef & { jobId: number | null }; output: Result<null> }
+    'run.cancel': { input: RunRef; output: Result<null> }
     'runners.list': { input: RepoRef; output: Result<Runner[]> }
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }

@@ -163,15 +163,60 @@ test("shows the branch's runs, and the jobs of one", async () => {
   await view.toggle({ label: 'Failed only' })
   assert.deepEqual(asked(view, 'runs.list').at(-1), { instanceId: 'main', fullName: 'acme/storefront', branch: null, failed: true, page: 1 })
   await view.press({ type: 'ListItem', text: /pull request #7/ })
-  assert.deepEqual(asked(view, 'run.jobs'), [{ instanceId: 'main', fullName: 'acme/storefront', id: 142, number: 42 }])
+  assert.deepEqual(asked(view, 'run.get'), [{ instanceId: 'main', fullName: 'acme/storefront', id: 142 }])
   assert.ok(view.find({ text: 'Unit tests' }))
   await done(view)
 })
 
 test('says when a server lists only the jobs that started', async () => {
-  const view = await open({ 'run.jobs': { ok: true, value: { ...JOBS, partial: true, server: 'Forgejo 15.0.3' } } }, { tab: 'actions' })
+  const features = { runs: true, jobs: false, logs: false, cancel: false, rerun: false }
+  const view = await open({ 'run.get': { ok: true, value: { ...JOBS, features, partial: true, server: 'Forgejo 15.0.3' } } }, { tab: 'actions' })
   await view.press({ type: 'ListItem', text: /lint\.yml/ })
-  assert.ok(view.find({ text: /Forgejo 15\.0\.3 does not offer more/ }))
+  assert.ok(view.find({ text: /Forgejo 15\.0\.3 does not offer logs, cancelling, running again/ }))
+  assert.equal(view.find({ text: 'Show log' }), null)
+  assert.equal(view.find({ text: /allow changes/ }), null)
+  await done(view)
+})
+
+test('shows the log of a failed job, and runs it again once changes are allowed', async () => {
+  const view = await open({}, { tab: 'actions' })
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  assert.deepEqual(asked(view, 'job.log'), [{ instanceId: 'main', fullName: 'acme/storefront', jobId: 2 }])
+  assert.match(String(view.find({ type: 'CodeView' })?.props.code), /expected 90/)
+  const cards = () => view.findAll({ type: 'Card' }).map((card) => [card.text.includes('of the step Unit tests'), card.text.includes('The log of the job')])
+  assert.deepEqual(cards(), [[false, false], [true, false]])
+  await view.press({ text: 'Show log' })
+  assert.deepEqual(cards(), [[false, true], [false, false]])
+  assert.match(String(view.find({ type: 'CodeView' })?.props.code), /Built in/)
+  assert.equal(view.find({ text: 'Run again' }), null)
+  assert.ok(view.find({ text: /allow changes for git\.example\.com under Servers/ }))
+
+  await view.post('instances.changed', [{ ...INSTANCE, allowChanges: true }])
+  await view.press({ text: 'Run this job again' })
+  await view.press({ text: 'Run again' })
+  assert.deepEqual(asked(view, 'run.rerun').map((input) => input.jobId), [2, null])
+  assert.ok(view.find({ text: /Running again/ }))
+  await done(view)
+})
+
+test('cancels a run that has not finished', async () => {
+  const view = await open(
+    { 'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] }, 'run.get': { ok: true, value: { ...JOBS, run: { ...JOBS.run, status: 'running' } } } },
+    { tab: 'actions' }
+  )
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  assert.equal(view.find({ text: 'Run again' }), null)
+  await view.press({ text: 'Cancel run' })
+  assert.deepEqual(asked(view, 'run.cancel'), [{ instanceId: 'main', fullName: 'acme/storefront', id: 142 }])
+  await done(view)
+})
+
+test('changes stay off until the person allows them', async () => {
+  const view = await open()
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  assert.equal(view.valueOf({ label: 'Allow changes from this panel' }), false)
+  await view.toggle({ label: 'Allow changes from this panel' })
+  assert.deepEqual(asked(view, 'instances.allowChanges'), [{ id: INSTANCE.id, allow: true }])
   await done(view)
 })
 

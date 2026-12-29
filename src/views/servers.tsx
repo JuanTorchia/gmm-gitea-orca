@@ -1,7 +1,7 @@
-import { Box, Button, Callout, Collapsible, Heading, IconButton, Input, Link, read, Row, Separator, set, Stack, Text, update } from 'orca'
+import { Box, Button, Callout, Checkbox, Collapsible, Heading, IconButton, Input, Link, read, Row, Separator, set, Stack, Text, update } from 'orca'
 import type { Header, Instance } from '../protocol'
 import { CODEBERG, isInsecure, normalizeBaseUrl } from '../remote'
-import { confirmingDisconnect, connect, connectError, connecting, disconnect, headerRows, instances, screen, serverUrl, showServers, token } from '../state'
+import { allowChanges, confirmingDisconnect, connect, connectError, connecting, disconnect, headerRows, instances, screen, serverUrl, showServers, token } from '../state'
 
 /** The page that creates tokens, once the URL is one. */
 function tokenPage(url: string): string | null {
@@ -117,6 +117,14 @@ function Server({ instance }: { instance: Instance }) {
           </Row>
         )}
       </Box>
+      {instance.login ? (
+        <Checkbox
+          label="Allow changes from this panel"
+          description="Run CI again and cancel it. Needs a token that can write to repositories."
+          checked={instance.allowChanges === true}
+          onChange={(allow) => void allowChanges(instance.id, allow)}
+        />
+      ) : null}
       {confirming ? (
         <Box direction="row" align="center" gap="xs" wrap>
           <Text size="sm">{instance.login ? 'Delete its token from Orca?' : 'Remove this server?'}</Text>

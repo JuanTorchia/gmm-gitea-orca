@@ -1,10 +1,11 @@
 // The Actions part of the panel's state.
 import { atom, plugin, read, set, update } from 'orca'
-import type { JobList, Pull, RepoRef, Run, Runner } from './protocol'
+import type { JobList, JobLog, Pull, RepoRef, Result, Run, Runner } from './protocol'
 import { ask, focusedBranch, repo, screen } from './state'
 
 export type RunListing = { runs: Run[]; pull: Pull | null; nextPage: number | null; loading: boolean; error: string | null }
 export type OpenedRun = RepoRef & { run: Run; jobs: JobList | null; error: string | null }
+export type LogState = { jobId: number; log: JobLog | null; error: string | null }
 
 const EMPTY: RunListing = { runs: [], pull: null, nextPage: null, loading: true, error: null }
 
@@ -13,6 +14,9 @@ export const runners = atom<Runner[]>([])
 export const thisBranchOnly = atom('runsThisBranch', true, { persist: 'plugin' })
 export const failedOnly = atom('runsFailed', false, { persist: 'plugin' })
 export const openedRun = atom<OpenedRun | null>(null)
+export const openedLog = atom<LogState | null>(null)
+export const runBusy = atom(false)
+export const runNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
 
 // Only the newest question may answer, as in the issue list.
 let runAsk = 0
@@ -74,7 +78,56 @@ export async function openRun(run: Run): Promise<void> {
   if (!ref) return
   const target: OpenedRun = { instanceId: ref.instanceId, fullName: ref.fullName, run, jobs: null, error: null }
   set(openedRun, target)
+  set(openedLog, null)
+  set(runNotice, null)
   set(screen, 'run')
-  const answer = await ask(plugin.request('run.jobs', { instanceId: ref.instanceId, fullName: ref.fullName, id: run.id, number: run.number }))
-  if (isOpenedRun(target)) set(openedRun, answer.ok ? { ...target, jobs: answer.value } : { ...target, error: answer.error })
+  await readRun(target)
 }
+
+const refOf = ({ instanceId, fullName, run }: OpenedRun) => ({ instanceId, fullName, id: run.id })
+
+async function readRun(target: OpenedRun): Promise<void> {
+  const answer = await ask(plugin.request('run.get', refOf(target)))
+  if (!isOpenedRun(target)) return
+  if (!answer.ok) return set(openedRun, { ...target, error: answer.error })
+  set(openedRun, { ...target, run: answer.value.run, jobs: answer.value, error: null })
+  // The log of what failed is what a failed run is opened for.
+  const failed = answer.value.jobs.find((job) => job.status === 'failure')
+  if (failed && answer.value.features.logs && !read(openedLog)) await toggleLog(failed.id)
+}
+
+export async function refreshRun(): Promise<void> {
+  const target = read(openedRun)
+  if (!target) return
+  set(openedLog, null)
+  set(runNotice, null)
+  await readRun(target)
+}
+
+export async function toggleLog(jobId: number): Promise<void> {
+  const target = read(openedRun)
+  if (!target) return
+  if (read(openedLog)?.jobId === jobId) return set(openedLog, null)
+  const asked: LogState = { jobId, log: null, error: null }
+  set(openedLog, asked)
+  const answer = await ask(plugin.request('job.log', { instanceId: target.instanceId, fullName: target.fullName, jobId }))
+  if (read(openedLog) === asked) set(openedLog, answer.ok ? { ...asked, log: answer.value } : { ...asked, error: answer.error })
+}
+
+async function changeRun(change: (target: OpenedRun) => Promise<Result<null>>, done: string): Promise<void> {
+  const target = read(openedRun)
+  if (!target || read(runBusy)) return
+  set(runBusy, true)
+  set(runNotice, null)
+  const answer = await ask(change(target))
+  set(runBusy, false)
+  if (!isOpenedRun(target)) return
+  if (answer.ok) await refreshRun()
+  set(runNotice, answer.ok ? { tone: 'success', text: done } : { tone: 'danger', text: answer.error })
+}
+
+/** Runs one job again, with those that need it, or with null the whole run. */
+export const rerun = (jobId: number | null): Promise<void> =>
+  changeRun((target) => plugin.request('run.rerun', { ...refOf(target), jobId }), 'Running again. Refresh to follow it.')
+
+export const cancelRun = (): Promise<void> => changeRun((target) => plugin.request('run.cancel', refOf(target)), 'Cancelled.')
