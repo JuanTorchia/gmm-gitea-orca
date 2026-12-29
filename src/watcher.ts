@@ -5,36 +5,37 @@ import { look, type Watch } from './watch'
 
 const WATCHES = 'watches'
 const EVERY_MS = 60_000
+/** A repository that keeps failing is asked for less and less often, down to this. */
+const MAX_WAIT = 30
 const STATUS_ITEM = 'ci'
 
-type Read = (ref: RepoRef) => Promise<{ runs: Run[]; mirrors: Mirror[] | null }>
+/** Runs or mirrors are null when they could not be seen; `problems` says why when that is an error. */
+export type Sight = { runs: Run[] | null; mirrors: Mirror[] | null; problems: string[] }
+type Trouble = { count: number; message: string; until: number }
 
 const keyOf = (ref: RepoRef) => `${ref.instanceId}/${ref.fullName}`
 const refOf = ({ instanceId, fullName }: RepoRef): RepoRef => ({ instanceId, fullName })
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-export function createWatcher(orca: OrcaWorkerApi, readRepo: Read) {
-  /** What fails now, by server and repository; one that could not be read is not there. */
-  let failing = new Map<string, string[]>()
-  let unreadable = new Set<string>()
+export function createWatcher(orca: OrcaWorkerApi, readRepo: (ref: RepoRef) => Promise<Sight>) {
+  /** What fails now, by server and repository. */
+  const failing = new Map<string, string[]>()
+  const troubles = new Map<string, Trouble>()
   let queue: Promise<unknown> = Promise.resolve()
 
   const stored = async (): Promise<Watch[]> => ((await orca.storage.get(WATCHES)) as Watch[] | null) ?? []
 
-  /** In turn: a look that ends late must not bring back a watch removed meanwhile. */
+  /** For what reads and writes the stored watches. Never waits for a server, which can take its time to answer. */
   function inTurn<T>(run: () => Promise<T>): Promise<T> {
     const next = queue.then(run)
     queue = next.catch(() => undefined)
     return next
   }
 
-  async function save(watches: Watch[]): Promise<void> {
-    await orca.storage.set(WATCHES, watches)
-  }
-
   /** The item in the status bar also keeps Orca from stopping this worker when no panel is open. */
   async function showStatus(watches: Watch[]): Promise<void> {
     const lines = watches.flatMap((watch) => (failing.get(keyOf(watch)) ?? []).map((line) => `${watch.fullName}: ${line}`))
-    const names = watches.map((watch) => (unreadable.has(keyOf(watch)) ? `${watch.fullName} (could not be read)` : watch.fullName))
+    const names = watches.map((watch) => (troubles.has(keyOf(watch)) ? `${watch.fullName} (could not be read)` : watch.fullName))
     await orca.host.call('statusBar.update', {
       id: STATUS_ITEM,
       visible: watches.length > 0,
@@ -44,59 +45,81 @@ export function createWatcher(orca: OrcaWorkerApi, readRepo: Read) {
     })
   }
 
-  async function lookAt(watch: Watch): Promise<Watch> {
-    try {
-      const { runs, mirrors } = await readRepo(watch)
-      const { seen, notices, failing: lines } = look(watch.fullName, watch.seen, runs, mirrors)
-      failing.set(keyOf(watch), lines)
-      for (const notice of notices) await orca.host.call('notifications.show', notice).catch((error) => orca.log(`Could not notify: ${error.message}`))
-      return { ...refOf(watch), seen }
-    } catch (error) {
-      unreadable.add(keyOf(watch))
-      orca.log(`Could not look at ${watch.fullName}: ${error instanceof Error ? error.message : error}`)
-      return watch
-    }
+  function noteTrouble(ref: RepoRef, problems: string[]): void {
+    const key = keyOf(ref)
+    if (problems.length === 0) return void troubles.delete(key)
+    const before = troubles.get(key)
+    const message = problems.join(' ')
+    const count = (before?.count ?? 0) + 1
+    // Half a turn early, so that a timer that is a little late does not skip one more.
+    troubles.set(key, { count, message, until: Date.now() + EVERY_MS * (Math.min(2 ** (count - 1), MAX_WAIT) - 0.5) })
+    if (message !== before?.message) orca.log(`Could not look at ${ref.fullName}: ${message}`)
   }
 
-  const lookAtAll = () =>
-    inTurn(async () => {
-      const watches = await stored()
-      failing = new Map()
-      unreadable = new Set()
-      const after = await Promise.all(watches.map(lookAt))
-      if (JSON.stringify(after) !== JSON.stringify(watches)) await save(after)
+  async function lookAt(watches: Watch[]): Promise<void> {
+    const sights = new Map<string, Sight>()
+    await Promise.all(
+      watches.map(async (watch) => {
+        const sight = await readRepo(watch).catch((error): Sight => ({ runs: null, mirrors: null, problems: [messageOf(error)] }))
+        sights.set(keyOf(watch), sight)
+      })
+    )
+    await inTurn(async () => {
+      // Read again: one could have been removed while its server answered.
+      const now = await stored()
+      const after: Watch[] = []
+      for (const watch of now) {
+        const sight = sights.get(keyOf(watch))
+        if (!sight) {
+          after.push(watch)
+          continue
+        }
+        noteTrouble(watch, sight.problems)
+        const { seen, notices, failing: lines } = look(watch.fullName, watch.seen, sight.runs, sight.mirrors)
+        failing.set(keyOf(watch), lines)
+        for (const notice of notices) await orca.host.call('notifications.show', notice).catch((error) => orca.log(`Could not notify: ${messageOf(error)}`))
+        after.push({ ...refOf(watch), seen })
+      }
+      if (JSON.stringify(after) !== JSON.stringify(now)) await orca.storage.set(WATCHES, after)
       await showStatus(after)
     })
+  }
 
-  async function change(edit: (watches: Watch[]) => Watch[]): Promise<RepoRef[]> {
+  async function lookAtDue(): Promise<void> {
+    const watches = await inTurn(stored)
+    await lookAt(watches.filter((watch) => (troubles.get(keyOf(watch))?.until ?? 0) <= Date.now()))
+  }
+
+  async function change(edit: (watches: Watch[]) => Watch[]): Promise<void> {
     const refs = await inTurn(async () => {
       const after = edit(await stored())
-      await save(after)
+      await orca.storage.set(WATCHES, after)
       await showStatus(after)
       return after.map(refOf)
     })
     orca.panels.post('watches.changed', refs)
-    return refs
   }
 
   function start(): void {
-    const again = () => {
-      const timer = setTimeout(() => void lookAtAll().catch((error) => orca.log(`Could not look: ${error.message}`)).then(again), EVERY_MS)
-      timer.unref?.()
-    }
-    void lookAtAll()
-      .catch((error) => orca.log(`Could not look: ${error.message}`))
-      .then(again)
+    void lookAtDue()
+      .catch((error) => orca.log(`Could not look: ${messageOf(error)}`))
+      .then(() => {
+        const timer = setTimeout(start, EVERY_MS)
+        timer.unref?.()
+      })
   }
 
   return {
     start,
     list: async (): Promise<RepoRef[]> => (await stored()).map(refOf),
-    async set(ref: RepoRef, on: boolean): Promise<null> {
-      await change((all) => [...all.filter((watch) => keyOf(watch) !== keyOf(ref)), ...(on ? [{ ...refOf(ref), seen: null }] : [])])
+    async set(ref: RepoRef, on: boolean): Promise<string | null> {
+      const watch: Watch = { ...refOf(ref), seen: null }
+      troubles.delete(keyOf(ref))
+      await change((all) => [...all.filter((entry) => keyOf(entry) !== keyOf(ref)), ...(on ? [watch] : [])])
+      if (!on) return null
       // Remembers how things are now, so that only what changes from here on is told.
-      if (on) await lookAtAll()
-      return null
+      await lookAt([watch])
+      return troubles.get(keyOf(ref))?.message ?? null
     },
     forgetServer: (instanceId: string) => change((all) => all.filter((watch) => watch.instanceId !== instanceId))
   }

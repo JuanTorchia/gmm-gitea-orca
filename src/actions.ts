@@ -1,6 +1,6 @@
 // Actions runs and jobs. Gitea and Forgejo grew these endpoints apart, so both shapes are read here.
-import { GiteaError, readTail, repoPath, request, type Server } from './gitea'
-import { cleanLog } from './log'
+import { GiteaError, readTail, repoPath, request, secretsOf, type Server } from './gitea'
+import { cleanLine, cleanLog } from './log'
 import type { ActionsFeatures, FailureReport, Job, JobList, JobLog, Pull, Run, RunPage, RunQuery, Runner, RunStatus, Step } from './protocol'
 
 const PAGE_SIZE = 20
@@ -86,9 +86,9 @@ function toRun(raw: RawRun): Run {
   const pull = /^#(\d+)$/.exec(raw.prettyref ?? '')?.[1] ?? /^refs\/pull\/(\d+)\//.exec(ref)?.[1]
   return {
     id: raw.id,
-    number: raw.index_in_repo ?? raw.run_number ?? raw.id,
-    title: raw.title ?? raw.display_title ?? '',
-    workflow: workflow.split('/').at(-1) ?? workflow,
+    number: Number(raw.index_in_repo ?? raw.run_number ?? raw.id),
+    title: cleanLine(raw.title ?? raw.display_title ?? ''),
+    workflow: cleanLine(workflow.split('/').at(-1) ?? workflow),
     branch: pull ? null : (raw.prettyref ?? raw.head_branch ?? null) || null,
     pull: pull ? Number(pull) : null,
     event: raw.event ?? '',
@@ -153,8 +153,8 @@ export async function listRuns(server: Server, version: Version, query: RunQuery
 type RawStep = { number: number; name: string; status?: string; conclusion?: string | null }
 type RawJob = { id: number; name: string; status?: string; conclusion?: string | null; html_url?: string; steps?: RawStep[] | null }
 
-const toStep = (raw: RawStep): Step => ({ number: raw.number, name: raw.name, status: statusOf(raw) })
-const toJob = (raw: RawJob): Job => ({ id: raw.id, name: raw.name, status: statusOf(raw), steps: (raw.steps ?? []).map(toStep) })
+const toStep = (raw: RawStep): Step => ({ number: raw.number, name: cleanLine(raw.name), status: statusOf(raw) })
+const toJob = (raw: RawJob): Job => ({ id: raw.id, name: cleanLine(raw.name), status: statusOf(raw), steps: (raw.steps ?? []).map(toStep) })
 
 /** The latest task of each job. A job that never started has none, so the list may be incomplete. */
 async function listTasks(server: Server, fullName: string, run: Pick<Run, 'number'>): Promise<Job[]> {
@@ -197,7 +197,7 @@ export async function getRun(server: Server, version: Version, fullName: string,
 export async function getLog(server: Server, version: Version, fullName: string, jobId: number): Promise<JobLog> {
   const path = `${repoPath(fullName)}/actions/jobs/${jobId}/logs`
   // What the server masks are its own secrets; these are ours.
-  const known = [server.token ?? '', ...server.headers.map(({ value }) => value)]
+  const known = secretsOf(server)
   const step = knowsSteps(version) ? (await readJob(server, fullName, jobId)).steps.find((entry) => entry.status === 'failure') : undefined
   try {
     if (step) {

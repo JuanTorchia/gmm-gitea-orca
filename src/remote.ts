@@ -1,5 +1,5 @@
 // Git remotes and server addresses, with no I/O.
-import type { Header, Instance, RepoRef } from './protocol'
+import type { Header, Instance, RepoLookup, RepoRef } from './protocol'
 
 export const CODEBERG: Instance = {
   id: 'codeberg',
@@ -39,7 +39,7 @@ export function normalizeBaseUrl(input: string): string {
 }
 
 /** Set by the plugin or by HTTP itself. */
-const RESERVED_HEADERS = /^(authorization|host|accept|user-agent|connection|transfer-encoding|content-.*)$/i
+const RESERVED_HEADERS = /^(authorization|host|accept|user-agent|connection|keep-alive|upgrade|expect|te|trailer|transfer-encoding|content-.*)$/i
 
 /** The headers a person typed, without the empty rows; throws with a message that never quotes a value. */
 export function cleanHeaders(rows: Header[]): Header[] {
@@ -149,6 +149,16 @@ export function matchRemotes(remotes: Remote[], instances: Instance[]): (RepoRef
 
 /** Gitea owner and repository names ignore case. */
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+/**
+ * Whether a workspace is on `branch` of that repository. Only its first remote counts: in a fork, the
+ * repository it came from is a remote too, and its branches have the same names.
+ */
+export function isCheckout(found: RepoLookup | null, ref: RepoRef, branch: string | null): boolean {
+  if (found?.kind !== 'found' || branch === null || found.branch !== branch) return false
+  const [own] = found.repos
+  return found.repos.some((repo) => repo.remote === own.remote && repo.instanceId === ref.instanceId && sameRepo(repo.fullName, ref.fullName))
+}
 
 /** A first guess at the web address of an unknown server. */
 export const guessUrl = (remote: Remote): string => `https://${remote.ssh ? remote.hostname : remote.host}`

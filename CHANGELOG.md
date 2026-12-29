@@ -30,6 +30,7 @@ Your servers, tokens and started workspaces are kept.
 ### Changed
 
 - The plugin is now called **GMM Gitea & Forgejo**, since it does more than issues. Its panel is **Gitea & Forgejo**, with **Issues**, **My issues** and **Actions**. The identifier is the same, so saved servers and tokens stay.
+- Connecting a server again with the token left empty keeps its token. To read it without an account, disconnect it first.
 
 ### Fixed
 

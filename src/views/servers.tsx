@@ -17,18 +17,18 @@ const CLOUDFLARE_ACCESS: Header[] = [
   { name: 'CF-Access-Client-Secret', value: '' }
 ]
 
-function savedHeaderNames(url: string): string[] {
+function savedInstance(url: string): Instance | undefined {
   try {
     const base = normalizeBaseUrl(url)
-    return read(instances)?.find((instance) => instance.url === base)?.headerNames ?? []
+    return read(instances)?.find((instance) => instance.url === base)
   } catch {
-    return []
+    return undefined
   }
 }
 
 function AccessHeaders({ url }: { url: string }) {
   const rows = read(headerRows)
-  const saved = savedHeaderNames(url)
+  const saved = savedInstance(url)?.headerNames ?? []
   const change = (index: number, part: Partial<Header>) =>
     update(headerRows, (all) => all && all.map((row, at) => (at === index ? { ...row, ...part } : row)))
   return (
@@ -160,14 +160,14 @@ export function ServersView() {
       <Input label="Server URL" placeholder="https://git.example.com" value={url} onChange={(value) => set(serverUrl, value)} />
       {isInsecure(url) ? (
         <Text size="xs" tone="warning">
-          With http:// the token travels unencrypted. Use it only on a network you trust.
+          With http:// the token and the access headers travel unencrypted. Use it only on a network you trust.
         </Text>
       ) : null}
       <Stack gap="xs">
         <Input
           label="Access token"
           type="password"
-          placeholder="Optional for public repositories"
+          placeholder={savedInstance(url)?.login ? 'Saved. Leave it empty to keep it' : 'Optional for public repositories'}
           value={read(token)}
           onChange={(value) => set(token, value)}
           onSubmit={() => void connect()}

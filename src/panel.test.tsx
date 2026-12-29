@@ -133,6 +133,32 @@ test('creates an issue where changes are allowed', async () => {
   await done(view)
 })
 
+test('a draft stays with the repository it was written for', async () => {
+  const found = (fullName: string) => ({ ok: true as const, value: { kind: 'found' as const, repos: [{ instanceId: 'main', fullName, remote: 'origin' }], branch: 'main' } })
+  const view = await open({
+    'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] },
+    'repo.lookup': ({ workspaceId }) => (workspaceId === 'w1' ? found('acme/private') : workspaceId === 'w2' ? found('acme/public-docs') : { ok: true, value: { kind: 'no-workspace' } })
+  })
+  const focus = (workspaceId: string) => view.emit('workspace.changed', { context: { workspaceId, branch: 'main', displayName: workspaceId, terminals: [] } })
+  await view.press({ text: 'New issue' })
+  await view.type({ label: 'Title' }, 'A secret plan')
+  await focus('w3')
+  assert.ok(view.find({ text: 'Cancel' }))
+  await focus('w2')
+  assert.ok(view.find({ text: 'acme/private · git.example.com' }))
+  await view.press({ text: 'Cancel' })
+  await view.press({ text: 'New issue' })
+  assert.equal(view.valueOf({ label: 'Title' }), '')
+  await view.press({ text: 'Cancel' })
+  await focus('w1')
+  await view.press({ text: 'New issue' })
+  assert.equal(view.valueOf({ label: 'Title' }), 'A secret plan')
+  await focus('w2')
+  await view.press({ text: 'Create issue' })
+  assert.deepEqual(asked(view, 'issue.create').map((input) => input.fullName), ['acme/private'])
+  await done(view)
+})
+
 test('starts a workspace from an issue', async () => {
   const view = await open()
   await view.press({ type: 'ListItem', text: /Checkout fails/ })
@@ -235,6 +261,45 @@ test('starts an agent on a failed run, here or in a new workspace from its branc
   await done(view)
 })
 
+test('offers the focused workspace only when it is on the branch of that very repository', async () => {
+  let release = () => {}
+  const slow = new Promise<void>((resolve) => (release = resolve))
+  const found = (repos: { instanceId: string; fullName: string; remote: string }[]) => ({ ok: true as const, value: { kind: 'found' as const, repos, branch: 'fix/coupon' } })
+  const own = { instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }
+  const view = await open(
+    {
+      'repo.lookup': async ({ workspaceId }) => {
+        if (workspaceId === 'docs') return found([{ ...own, fullName: 'acme/public-docs' }])
+        if (workspaceId === 'server') return found([{ ...own, instanceId: 'other' }])
+        if (workspaceId === 'fork') return found([{ ...own, fullName: 'juan/storefront' }, { ...own, remote: 'upstream' }])
+        if (workspaceId === 'slow') await slow
+        return found([own])
+      }
+    },
+    { tab: 'actions' }
+  )
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  const offered = async (workspaceId: string) => {
+    await view.emit('workspace.changed', { context: { workspaceId, branch: 'fix/coupon', displayName: workspaceId, terminals: [] } })
+    await view.press({ text: 'Fix with an agent' })
+    const here = view.find({ label: 'Where' }) !== null
+    await view.press({ text: 'Cancel' })
+    return here
+  }
+  assert.equal(await offered('w1'), true)
+  for (const workspaceId of ['docs', 'server', 'fork']) assert.equal(await offered(workspaceId), false, workspaceId)
+  await offered('w1')
+  // Until its remotes are read, nothing says what the newly focused one is.
+  const focused = view.emit('workspace.changed', { context: { workspaceId: 'slow', branch: 'fix/coupon', displayName: 'slow', terminals: [] } })
+  const pressed = view.press({ text: 'Fix with an agent' })
+  for (let turn = 0; turn < 100 && !view.find({ label: 'Agent' }); turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(view.find({ label: 'Agent' }))
+  assert.equal(view.find({ label: 'Where' }), null)
+  release()
+  await Promise.all([focused, pressed])
+  await view.unmount()
+})
+
 test('warns about a mirror that fails', async () => {
   const view = await open({}, { tab: 'actions' })
   assert.ok(view.find({ text: /^Mirror to github\.com\/acme\/storefront: synced/ }))
@@ -253,6 +318,10 @@ test('watches the repository when asked to', async () => {
   await view.post('watches.changed', [{ instanceId: 'main', fullName: 'acme/storefront' }])
   assert.equal(box(), true)
   await done(view)
+  const partly = await open({ 'watch.set': { ok: true, value: 'This repository has no Actions.' } }, { tab: 'actions' })
+  await partly.toggle({ label: 'Notify me about this repository' })
+  assert.ok(partly.find({ text: 'This repository has no Actions.' }))
+  await done(partly)
 })
 
 test('cancels a run that has not finished', async () => {

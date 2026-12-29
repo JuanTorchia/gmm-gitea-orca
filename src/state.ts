@@ -17,6 +17,7 @@ import {
   type Scope
 } from './protocol'
 import { loadSurroundings, reloadRuns, runNotice, watches } from './runs'
+import { isCheckout } from './remote'
 import { buildPrompt, workspaceName } from './start'
 
 export type Tab = 'repo' | 'mine' | 'actions'
@@ -26,6 +27,7 @@ export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | n
 export type StartForm = {
   /** What the workspace is for, by `issueKey` or `runKey`. */
   key: string
+  instanceId: string
   fullName: string
   subject: string
   back: Screen
@@ -72,8 +74,12 @@ export const comment = atom('')
 export const issueBusy = atom(false)
 export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
 
-export const draftTitle = atom('')
-export const draftBody = atom('')
+export type Draft = { title: string; body: string }
+const NO_DRAFT: Draft = { title: '', body: '' }
+/** What is being written for each repository, so that a draft never goes to another one. */
+const drafts = atom<Record<string, Draft>>({})
+/** The repository the open draft is for, whatever is focused meanwhile. */
+export const draftRepo = atom<RepoRef | null>(null)
 export const draftBusy = atom(false)
 export const draftError = atom<string | null>(null)
 
@@ -195,11 +201,15 @@ export function chooseRepo(ref: RepoRef | null): void {
 
 let workspaceId: string | null = null
 let lookupAsk = 0
+/** The workspace `lookup` is about, which trails the focused one while Git is read. */
+let lookedUp: string | null = null
 
 async function lookUpRepo(): Promise<void> {
   const mine = ++lookupAsk
+  const asked = workspaceId
   const answer = await ask(plugin.request('repo.lookup', { workspaceId }))
   if (mine !== lookupAsk) return
+  lookedUp = asked
   set(lookupError, answer.ok ? null : answer.error)
   set(lookup, answer.ok ? answer.value : null)
   const found = answer.ok && answer.value.kind === 'found' ? answer.value.repos : []
@@ -251,23 +261,31 @@ export async function openIssue(instanceId: string, issue: Issue): Promise<void>
   if (isOpened(target)) set(opened, answer.ok ? { ...target, issue: answer.value, detail: answer.value } : { ...target, error: answer.error })
 }
 
+const draftKey = ({ instanceId, fullName }: RepoRef) => `${instanceId}:${fullName}`
+export const draftFor = (ref: RepoRef): Draft => read(drafts)[draftKey(ref)] ?? NO_DRAFT
+export const updateDraft = (ref: RepoRef, change: Partial<Draft>): void => update(drafts, (all) => ({ ...all, [draftKey(ref)]: { ...draftFor(ref), ...change } }))
+
 /** The draft stays when the person leaves, until it is sent. */
 export function newIssue(): void {
+  const ref = read(repo)
+  if (!ref) return
+  set(draftRepo, ref)
   set(draftError, null)
   set(screen, 'new')
 }
 
 export async function createIssue(): Promise<void> {
-  const ref = read(repo)
-  const title = read(draftTitle).trim()
-  if (!ref || !title || read(draftBusy)) return
+  const ref = read(draftRepo)
+  if (!ref) return
+  const draft = draftFor(ref)
+  const title = draft.title.trim()
+  if (!title || read(draftBusy)) return
   set(draftBusy, true)
   set(draftError, null)
-  const answer = await ask(plugin.request('issue.create', { instanceId: ref.instanceId, fullName: ref.fullName, title, body: read(draftBody).trim() }))
+  const answer = await ask(plugin.request('issue.create', { instanceId: ref.instanceId, fullName: ref.fullName, title, body: draft.body.trim() }))
   set(draftBusy, false)
   if (!answer.ok) return set(draftError, answer.error)
-  set(draftTitle, '')
-  set(draftBody, '')
+  updateDraft(ref, NO_DRAFT)
   void reload()
   if (read(screen) !== 'new') return
   set(opened, { instanceId: ref.instanceId, issue: answer.value, detail: answer.value, error: null })
@@ -321,10 +339,11 @@ export async function prepareStart(): Promise<void> {
 type StartSubject = Pick<StartForm, 'key' | 'fullName' | 'subject' | 'back' | 'branch' | 'name' | 'prompt'>
 
 export async function openStart(instanceId: string, subject: StartSubject): Promise<void> {
-  const here = subject.branch !== null && subject.branch === focusedBranch() ? workspaceId : null
-  set(startForm, { ...subject, here, useHere: here !== null && read(agent) !== 'none', projects: null, projectId: null, busy: false, error: null })
+  const { fullName, branch } = subject
+  const here = lookedUp === workspaceId && isCheckout(read(lookup), { instanceId, fullName }, branch) ? workspaceId : null
+  set(startForm, { ...subject, instanceId, here, useHere: here !== null && read(agent) !== 'none', projects: null, projectId: null, busy: false, error: null })
   set(screen, 'start')
-  const answer = await ask(plugin.request('projects.list', { instanceId, fullName: subject.fullName }, { timeoutMs: START_TIMEOUT_MS }))
+  const answer = await ask(plugin.request('projects.list', { instanceId, fullName }, { timeoutMs: START_TIMEOUT_MS }))
   if (read(startForm)?.key !== subject.key) return
   if (!answer.ok) return updateStart({ projects: [], error: answer.error })
   updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.remote !== null)?.id ?? null })
@@ -336,8 +355,9 @@ export async function startWorkspace(): Promise<void> {
   const chosen = read(agent) === 'none' ? null : read(agent)
   const project = form.projects?.find((entry) => entry.id === form.projectId)
   let request: Promise<Result<unknown>>
-  if (form.useHere && form.here && chosen) {
-    request = plugin.request('agent.start', { workspaceId: form.here, agent: chosen, prompt: form.prompt }, { timeoutMs: START_TIMEOUT_MS })
+  if (form.useHere && form.here && form.branch && chosen) {
+    const { instanceId, fullName, branch } = form
+    request = plugin.request('agent.start', { instanceId, fullName, branch, workspaceId: form.here, agent: chosen, prompt: form.prompt }, { timeoutMs: START_TIMEOUT_MS })
   } else if (project) {
     request = plugin.request(
       'workspace.start',
@@ -415,6 +435,7 @@ export function setup(ctx: PanelContext): void {
   workspaceId = null
   listAsk = 0
   lookupAsk = 0
+  lookedUp = null
   ctx.subscriptions.push(
     plugin.on('instances.changed', useInstances),
     plugin.on('links.changed', (all) => set(links, all)),

@@ -4,6 +4,7 @@ import { cleanLog } from './log'
 import type { Mirror } from './protocol'
 
 const MAX_ERROR = 300
+const MAX_ERROR_READ = 8_000
 
 type RawMirror = { remote_address?: string; last_update?: string | null; last_error?: string }
 
@@ -15,11 +16,11 @@ function targetOf(address: string): string {
 
 /** Git repeats itself on every retry, so the first lines say it all. */
 function errorOf(text: string): string | null {
-  const lines = [...new Set(cleanLog(text, false).text.split('\n').map((line) => line.replace(/^[\s-]+/, '').trim()))].filter((line) => line)
+  const lines = [...new Set(cleanLog(text.slice(0, MAX_ERROR_READ), false).text.split('\n').map((line) => line.replace(/^[\s-]+/, '').trim()))].filter((line) => line)
   return lines.join('\n').slice(0, MAX_ERROR) || null
 }
 
-/** Null when the token's user may not see them, which takes being an administrator of the repository. */
+/** Null when there are none to see: it takes being an administrator of the repository, and a server that has them on. */
 export async function listMirrors(server: Server, fullName: string): Promise<Mirror[] | null> {
   try {
     const { data } = await request(server, 'GET', `${repoPath(fullName)}/push_mirrors`, { params: { limit: 50 } })
@@ -28,7 +29,7 @@ export async function listMirrors(server: Server, fullName: string): Promise<Mir
       return { target: targetOf(raw.remote_address ?? ''), syncedAt: at > 0 ? at : null, error: errorOf(raw.last_error ?? '') }
     })
   } catch (error) {
-    if (error instanceof GiteaError && (error.status === 403 || error.status === 404)) return null
+    if (error instanceof GiteaError && (error.status === 403 || error.status === 404 || (error.status === 400 && /disabled/i.test(error.message)))) return null
     throw error
   }
 }

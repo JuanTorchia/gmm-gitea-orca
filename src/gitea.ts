@@ -1,5 +1,6 @@
 // The Gitea API as Forgejo and Codeberg also serve it. Runs in the worker: panels have no network.
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net'
+import { cleanLine } from './log'
 import type { Facets, Header, Issue, IssueDetail, IssuePage, IssueQuery, IssueState } from './protocol'
 
 // Node's 250ms Happy Eyeballs default drops dual-stack hosts like Codeberg on >250ms RTT links.
@@ -11,9 +12,15 @@ const FACET_PAGE_SIZE = 50
 const MAX_FACET_PAGES = 10
 /** How far one request looks when the server ignored the label filter. */
 const MAX_FILTERED_PAGES = 10
+/** Far more than a page of issues or runs takes. */
+const MAX_ANSWER_BYTES = 16 * 1024 * 1024
+const MAX_ERROR_BYTES = 64 * 1024
 
 /** `headers` pass a proxy in front of the server, such as Cloudflare Access. They go only to `url`. */
 export type Server = { url: string; token: string | null; headers: Header[] }
+
+/** What a server must never see quoted back in a message or a log. */
+export const secretsOf = (server: Server): string[] => [server.token ?? '', ...server.headers.map(({ value }) => value)]
 
 export class GiteaError extends Error {
   readonly status: number | null
@@ -36,7 +43,14 @@ function describeNetworkError(error: unknown, host: string): string {
 
 /** What to do about a redirect: a proxy's sign-in page, or a server that moved. */
 function describeRedirect(response: Response, url: URL, server: Server): string {
-  const { origin, hostname } = new URL(response.headers.get('location') ?? '', url)
+  let target: URL
+  try {
+    target = new URL(response.headers.get('location') ?? '', url)
+  } catch {
+    return `${url.host} redirects to an address that is not valid. Check the URL, including any subpath.`
+  }
+  const { hostname } = target
+  const origin = cleanLine(target.origin, secretsOf(server))
   const access = hostname.endsWith('.cloudflareaccess.com') || /^cloudflare-access/i.test(response.headers.get('www-authenticate') ?? '')
   if (access && server.headers.length > 0) {
     return `Cloudflare Access did not accept the access headers for ${url.host}. Check their values, and that a policy with the action Service Auth allows that service token.`
@@ -47,15 +61,29 @@ function describeRedirect(response: Response, url: URL, server: Server): string 
   return `${url.host} redirects to ${origin}. If that is where the server is now, connect with that address. If it is a sign-in page, add the headers its proxy asks for under Access headers.`
 }
 
+class TooLarge extends Error {}
+
+/** Reads no further than `limit`, whatever size the server announces. */
+async function readJson(response: Response, limit: number): Promise<unknown> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length
+    if (size > limit) throw new TooLarge()
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
 async function describeStatus(response: Response, server: Server): Promise<string> {
   const { host } = new URL(server.url)
   // Gitea answers its API's failures with JSON, so a page comes from something in front of it.
   if ((response.status === 401 || response.status === 403) && response.headers.get('content-type')?.startsWith('text/html')) {
     return `A proxy in front of ${host} refused the request (HTTP ${response.status}). ${server.headers.length > 0 ? 'Check the values under Access headers.' : 'Add the headers it asks for under Access headers.'}`
   }
-  const detail = await response
-    .json()
-    .then((body: unknown) => String((body as { message?: unknown } | null)?.message ?? ''))
+  // Some servers and proxies quote the request back, with what it carried.
+  const detail = await readJson(response, MAX_ERROR_BYTES)
+    .then((body) => cleanLine(String((body as { message?: unknown } | null)?.message ?? ''), secretsOf(server)))
     .catch(() => '')
   const scopes = /required[^[]*\[([^\]]+)\]/.exec(detail)?.[1]
   if (scopes) return `The token is missing a permission: ${scopes}. Create one that has it and connect again.`
@@ -139,12 +167,15 @@ export async function request(server: Server, method: string, path: string, opti
   const count = response.headers.get('x-total-count')
   try {
     return {
-      data: await response.json(),
+      data: await readJson(response, MAX_ANSWER_BYTES),
       total: count === null ? null : Number(count),
       hasNext: /rel="next"/.test(response.headers.get('link') ?? '')
     }
-  } catch {
-    throw new GiteaError(`${new URL(server.url).host} did not answer like a Gitea or Forgejo server. Check the URL, including any subpath.`)
+  } catch (error) {
+    const { host } = new URL(server.url)
+    if (error instanceof TooLarge) throw new GiteaError(`${host} sent an answer that is too large to read.`)
+    if (!(error instanceof SyntaxError)) throw new GiteaError(describeNetworkError(error, host))
+    throw new GiteaError(`${host} did not answer like a Gitea or Forgejo server. Check the URL, including any subpath.`)
   }
 }
 
@@ -168,7 +199,7 @@ const MAX_BODY = 20_000
 
 function toIssue(raw: RawIssue, repo?: string): Issue {
   return {
-    number: raw.number,
+    number: Number(raw.number),
     title: raw.title,
     state: raw.state,
     url: raw.html_url,

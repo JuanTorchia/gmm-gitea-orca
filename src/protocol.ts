@@ -19,7 +19,7 @@ export type Instance = {
 
 export type Header = { name: string; value: string }
 
-/** `headers` replaces the saved ones; without it they stay as they are. */
+/** `headers` replaces the saved ones; without it they stay as they are. So does a saved token when `token` is empty. */
 export type ConnectInput = { url: string; token: string; headers?: Header[] }
 
 export type RepoRef = { instanceId: string; fullName: string }
@@ -142,6 +142,9 @@ export type ProjectOption = { id: string; name: string; hostId: string | null; r
 export type WorkspaceLink = { workspaceId: string; name: string }
 export type Links = Record<string, WorkspaceLink>
 
+/** An agent in an open workspace, which must still be on `branch` of that repository. */
+export type AgentInput = RepoRef & { workspaceId: string; branch: string; agent: string; prompt: string }
+
 export type StartInput = {
   /** What it is for, by `issueKey` or `runKey`. */
   key: string
@@ -183,13 +186,14 @@ declare module 'orca' {
     'run.cancel': { input: RunRef; output: Result<null> }
     'runners.list': { input: RepoRef; output: Result<Runner[]> }
     'watch.list': { output: Result<RepoRef[]> }
-    'watch.set': { input: RepoRef & { on: boolean }; output: Result<null> }
+    /** Answers with what cannot be watched right now, if anything. */
+    'watch.set': { input: RepoRef & { on: boolean }; output: Result<string | null> }
     'mirrors.list': { input: RepoRef; output: Result<Mirror[] | null> }
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }
     'workspace.start': { input: StartInput; output: Result<WorkspaceLink> }
     'workspace.open': { input: { key: string }; output: Result<null> }
-    'agent.start': { input: { workspaceId: string; agent: string; prompt: string }; output: Result<null> }
+    'agent.start': { input: AgentInput; output: Result<null> }
   }
   interface PluginPanelEvents {
     'instances.changed': Instance[]

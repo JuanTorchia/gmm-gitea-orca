@@ -47,12 +47,12 @@ function JobCard({ job, list, canChange }: { job: Job; list: JobList; canChange:
         {(logs && started) || again ? (
           <Row gap="xs">
             {logs && started ? (
-              <Button size="xs" variant="outline" icon="file-text" onPress={() => toggleLog(job.id)}>
+              <Button size="xs" variant="outline" icon="file-text" tooltip={`The log of ${job.name}`} onPress={() => toggleLog(job.id)}>
                 {read(openedLog)?.jobId === job.id ? 'Hide log' : 'Show log'}
               </Button>
             ) : null}
             {again ? (
-              <Button size="xs" variant="ghost" icon="refresh" disabled={read(runBusy)} onPress={() => rerun(job.id)}>
+              <Button size="xs" variant="ghost" icon="refresh" tooltip={`Run ${job.name} again`} disabled={read(runBusy)} onPress={() => rerun(job.id)}>
                 Run this job again
               </Button>
             ) : null}

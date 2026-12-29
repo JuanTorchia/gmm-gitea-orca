@@ -5,7 +5,7 @@ import { look, type Seen } from './watch'
 const run = (id: number, status: RunStatus, over: Partial<Run> = {}): Run => ({
   id, number: id, title: 'Run', workflow: 'ci.yml', branch: 'main', pull: null, event: 'push', sha: 'abc', status, url: '', startedAt: null, stoppedAt: null, ...over
 })
-const told = (seen: Seen | null, runs: Run[], errors: string[] | null = []) =>
+const told = (seen: Seen | null, runs: Run[] | null, errors: string[] | null = []) =>
   look('acme/app', seen, runs, errors && errors.map((target) => ({ target, syncedAt: null, error: 'push failed' })))
 
 test('tells when CI starts failing and when it passes again, once each', () => {
@@ -43,5 +43,14 @@ test('puts many changes in one notification, and forgets the oldest lines', () =
   const many = Array.from({ length: 120 }, (_, at) => run(200 - at, 'failure', { branch: `b${at}` }))
   const { notices, seen: after } = told(seen, many)
   assert.deepEqual(notices.map((notice) => notice.body), ['ci.yml on b0\nci.yml on b1\nci.yml on b2\nand 117 more'])
-  assert.equal(Object.keys(after.runs).length, 100)
+  assert.equal(Object.keys(after.runs ?? {}).length, 100)
+})
+
+test('keeps what it knew of the part it could not see, and tells nothing the first time it sees it', () => {
+  const first = told(null, null, ['github.com/acme/app'])
+  assert.deepEqual([first.notices, first.failing], [[], ['mirror to github.com/acme/app']])
+  const later = told(first.seen, [run(1, 'failure')], null)
+  assert.deepEqual(later.notices, [])
+  const both = told(later.seen, [run(2, 'success')], [])
+  assert.deepEqual(both.notices.map(({ title }) => title), ['CI passes again in acme/app', 'The mirror of acme/app works again'])
 })

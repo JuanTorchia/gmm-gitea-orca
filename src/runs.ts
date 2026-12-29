@@ -170,5 +170,6 @@ export const cancelRun = (): Promise<void> => changeRun((target) => plugin.reque
 export async function setWatch(ref: RepoRef, on: boolean): Promise<void> {
   set(watchError, null)
   const answer = await ask(plugin.request('watch.set', { instanceId: ref.instanceId, fullName: ref.fullName, on }))
-  if (!answer.ok) set(watchError, answer.error)
+  const problem = answer.ok ? answer.value : answer.error
+  if (problem) set(watchError, problem)
 }

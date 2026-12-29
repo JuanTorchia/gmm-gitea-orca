@@ -67,6 +67,11 @@ const failure = (result: Result<unknown>): string => (result.ok ? assert.fail('e
 const boot = (results: Record<string, unknown> = {}) =>
   mountWorker(main, { host: mockHost({ results: { 'secrets.protection': { status: 'os-keyring' }, ...results } }) })
 
+async function until(met: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 200 && !met(); turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(met())
+}
+
 async function connected(results: Record<string, unknown> = {}) {
   const worker = await boot(results)
   const instance = value(await worker.request('instances.connect', { url, token: TOKEN }))
@@ -123,6 +128,62 @@ test('connecting again replaces the token, and disconnecting deletes it', async 
   value(await worker.request('instances.disconnect', { id: instance.id }))
   assert.deepEqual(worker.host.data().secrets, {})
   assert.deepEqual(value(await worker.request('instances.list')).map((entry) => entry.id), ['codeberg'])
+})
+
+test('adding access headers to a connected server keeps its token', async () => {
+  const { worker, instance } = await connected()
+  const again = value(await worker.request('instances.connect', { url, token: '', headers: [{ name: 'X-Pass', value: 'pass-value' }] }))
+  assert.deepEqual([again.id, again.login, again.headerNames], [instance.id, 'juan', ['X-Pass']])
+  assert.equal(worker.host.data().secrets[`token.${instance.id}`], TOKEN)
+})
+
+test('another account starts without the permission to change things', async () => {
+  const { worker, instance } = await connected()
+  value(await worker.request('instances.allowChanges', { id: instance.id, allow: true }))
+  routes['GET /api/v1/user'] = () => ({ body: { login: 'ana' } })
+  assert.equal(value(await worker.request('instances.connect', { url, token: 'other-token' })).allowChanges, undefined)
+})
+
+test('shows and logs no secret that a server quotes back', async () => {
+  const { worker, instance } = await connected()
+  value(await worker.request('instances.connect', { url, token: '', headers: ACCESS }))
+  const quoted = `dump token ${TOKEN} client-secret-value ${'x'.repeat(5_000)}`
+  routes['GET /api/v1/repos/acme/app/push_mirrors'] = () => ({ status: 500, body: { message: quoted } })
+  routes['GET /api/v1/repos/acme/app/actions/runs'] = () => ({ status: 500, body: { message: quoted } })
+  const ref = { instanceId: instance.id, fullName: 'acme/app' }
+  const message = failure(await worker.request('mirrors.list', ref))
+  assert.match(message, /HTTP 500: dump token \*\*\* \*\*\*/)
+  assert.ok(message.length < 500)
+  assert.match(value(await worker.request('watch.set', { ...ref, on: true })) ?? '', /HTTP 500/)
+  assert.ok(worker.logs.length > 0)
+  for (const part of [worker.logs, worker.posts]) assert.ok(!/secret-token-value|client-secret-value/.test(JSON.stringify(part)))
+})
+
+test('stops reading an answer that is too large', async () => {
+  const { worker, instance } = await connected()
+  const chunk = Buffer.alloc(1024 * 1024, ' ')
+  let sent = 0
+  http.removeAllListeners('request')
+  http.on('request', (_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    const more = () => {
+      while (sent < 200 && !response.destroyed) {
+        sent++
+        if (!response.write(chunk)) return void response.once('drain', more)
+      }
+      response.end()
+    }
+    more()
+  })
+  assert.match(failure(await worker.request('mirrors.list', { instanceId: instance.id, fullName: 'acme/app' })), /too large/)
+  assert.ok(sent < 100, `${sent} MB sent`)
+})
+
+test('explains a redirect to an address that is not valid', async () => {
+  const worker = await boot()
+  routes['GET /api/v1/user'] = () => ({ status: 302, headers: { Location: 'http://[' } })
+  assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN })), /redirects to an address that is not valid/)
+  assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN, headers: [{ name: 'Expect', value: 'x' }] })), /cannot be changed/)
 })
 
 test('never follows a redirect with the token', async () => {
@@ -481,8 +542,7 @@ test('watches a repository, also after Orca starts again, until its server is re
   await worker.deactivate()
   const host = mockHost({ results: { 'secrets.protection': { status: 'os-keyring' } }, storage: storage as never, secrets: secrets as never })
   const restarted = await mountWorker(main, { host })
-  // Answered in turn, so after the look that Orca's start sets off.
-  value(await restarted.request('watch.set', { instanceId: instance.id, fullName: 'acme/other', on: false }))
+  await until(() => host.callsOf('statusBar.update').length > 0)
   assert.deepEqual(host.callsOf('notifications.show'), [{ title: 'CI failed in acme/app', body: 'ci.yml on main' }])
   assert.equal(bar(host).text, 'CI: 1 failing')
   assert.ok(!JSON.stringify(host.data().storage).includes(TOKEN))
@@ -490,6 +550,36 @@ test('watches a repository, also after Orca starts again, until its server is re
   value(await restarted.request('instances.disconnect', { id: instance.id }))
   assert.deepEqual(value(await restarted.request('watch.list')), [])
   assert.equal(bar(host).visible, false)
+})
+
+test('watches what it can when the server has mirrors or Actions off', async () => {
+  const { worker, instance } = await connected()
+  version('17.0.5+gitea-1.22.0')
+  const ref = { instanceId: instance.id, fullName: 'acme/app' }
+  const text = () => (worker.host.callsOf('statusBar.update').at(-1) as { text: string }).text
+  routes['GET /api/v1/repos/acme/app/actions/runs'] = () => ({ body: { workflow_runs: [forgejoRun(1, { status: 'failure' })], total_count: 1 } })
+  routes['GET /api/v1/repos/acme/app/push_mirrors'] = () => ({ status: 400, body: { message: 'Mirror feature is disabled' } })
+  assert.equal(value(await worker.request('watch.set', { ...ref, on: true })), null)
+  assert.equal(text(), 'CI: 1 failing')
+  assert.equal(value(await worker.request('mirrors.list', ref)), null)
+
+  delete routes['GET /api/v1/repos/acme/app/actions/runs']
+  routes['GET /api/v1/repos/acme/app/push_mirrors'] = () => ({ body: [{ remote_address: 'https://github.com/acme/app.git', last_error: 'push failed' }] })
+  assert.match(value(await worker.request('watch.set', { ...ref, on: true })) ?? '', /no Actions/)
+  assert.equal(text(), 'CI: 1 failing')
+})
+
+test('disconnects at once while a watched server does not answer', async () => {
+  const { worker, instance } = await connected()
+  version('17.0.5+gitea-1.22.0')
+  let asked = false
+  http.removeAllListeners('request')
+  http.on('request', () => (asked = true))
+  void worker.request('watch.set', { instanceId: instance.id, fullName: 'acme/app', on: true })
+  await until(() => asked)
+  const slow = new Promise((resolve) => setTimeout(resolve, 2_000, 'slow').unref())
+  assert.notEqual(await Promise.race([worker.request('instances.disconnect', { id: instance.id }), slow]), 'slow')
+  assert.deepEqual(value(await worker.request('watch.list')), [])
 })
 
 test('changes a run only after the person allows it, and keeps that when connecting again', async () => {
@@ -567,10 +657,29 @@ test('starts one workspace per issue, with the agent and its prompt', async () =
 })
 
 test('starts from the branch of a failed run, or an agent where the person already is', async () => {
-  const worker = await boot({ 'workspace.create': { workspaceId: 'w3' }, 'agent.launch': { terminalId: 't' }, 'workspace.open': { opened: true } })
+  const row = (id: string, ...remotes: [string, string][]) => ({ id, kind: 'worktree', name: id, path: gitFolder(...remotes), branch: 'fix', hostId: 'local' })
+  const { worker, instance } = await connected({
+    'workspace.create': { workspaceId: 'w3' },
+    'agent.launch': { terminalId: 't' },
+    'workspace.open': { opened: true },
+    'workspace.list': () => ({
+      workspaces: [
+        row('w1', ['origin', `${url}/acme/app.git`]),
+        row('docs', ['origin', `${url}/acme/docs.git`]),
+        row('fork', ['origin', `${url}/juan/app.git`], ['upstream', `${url}/acme/app.git`]),
+        row('elsewhere', ['origin', 'https://codeberg.org/acme/app.git'])
+      ],
+      truncated: false
+    })
+  })
   value(await worker.request('workspace.start', { ...START, base: 'origin/fix' }))
   assert.equal((worker.host.callsOf('workspace.create')[0] as { baseBranch: string }).baseBranch, 'origin/fix')
-  value(await worker.request('agent.start', { workspaceId: 'w1', agent: 'claude', prompt: 'Fix it' }))
+  const run = { instanceId: instance.id, fullName: 'acme/app', branch: 'fix', agent: 'claude', prompt: 'Fix it' }
+  for (const workspaceId of ['docs', 'fork', 'elsewhere', 'gone']) {
+    assert.match(failure(await worker.request('agent.start', { ...run, workspaceId })), /not on fix of acme\/app/)
+  }
+  assert.match(failure(await worker.request('agent.start', { ...run, workspaceId: 'w1', branch: 'main' })), /not on main/)
+  value(await worker.request('agent.start', { ...run, workspaceId: 'w1' }))
   assert.deepEqual(worker.host.callsOf('agent.launch'), [{ workspaceId: 'w1', agent: 'claude', prompt: 'Fix it' }])
   assert.deepEqual(worker.refusals, [])
 })

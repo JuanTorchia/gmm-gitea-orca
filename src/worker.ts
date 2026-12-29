@@ -4,8 +4,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import * as actions from './actions'
 import * as gitea from './gitea'
 import { listMirrors } from './mirrors'
-import type { ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
-import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
+import type { AgentInput, ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
+import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isCheckout, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
 import { createWatcher } from './watcher'
 
 const INSTANCES = 'instances'
@@ -94,8 +94,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function connect(input: ConnectInput): Promise<Instance> {
     const url = normalizeBaseUrl(input.url)
-    const token = input.token.trim() || null
     const known = (await saved()).find((instance) => instance.url === url)
+    const token = input.token.trim() || (known?.login ? await orca.secrets.get(tokenKey(known.id)) : null)
     const headers = input.headers ? cleanHeaders(input.headers) : await savedHeaders(known)
     const server = { url, token, headers }
     let login: string | null = null
@@ -110,7 +110,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Only helps to recognize SSH remotes on another host name, so a token without the scope still connects.
     const sshUrl = await gitea.getSshUrl(server).catch(() => null)
     const id = known?.id ?? (url === CODEBERG.url ? CODEBERG.id : crypto.randomUUID())
-    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null, headerNames: headers.map(({ name }) => name), ...(known?.allowChanges ? { allowChanges: true } : {}) }
+    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null, headerNames: headers.map(({ name }) => name), ...(known?.allowChanges && known.login === login ? { allowChanges: true } : {}) }
     if (token) await orca.secrets.set(tokenKey(id), token)
     else await orca.secrets.delete(tokenKey(id))
     if (headers.length > 0) await orca.secrets.set(headersKey(id), JSON.stringify(headers))
@@ -223,6 +223,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return run
   }
 
+  /** Checked here because the person can focus or switch something else while the form is open. */
+  async function startAgent({ instanceId, fullName, branch, workspaceId, agent, prompt }: AgentInput): Promise<null> {
+    if (!isCheckout(await lookup(workspaceId), { instanceId, fullName }, branch)) {
+      throw new Error(`That workspace is not on ${branch} of ${fullName}. Start the agent in a new workspace.`)
+    }
+    await orca.host.call('agent.launch', { workspaceId, agent, prompt })
+    await orca.host.call('workspace.open', { workspaceId })
+    return null
+  }
+
   async function openWorkspace(key: string): Promise<null> {
     const link = (await links())[key]
     if (!link) throw new Error('That workspace no longer exists. You can start a new one.')
@@ -232,11 +242,15 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   const watcher = createWatcher(orca, async ({ instanceId, fullName }) => {
     const { server, version } = await openActions(instanceId)
-    const [{ runs }, mirrors] = await Promise.all([
+    const [runs, mirrors] = await Promise.allSettled([
       actions.listRuns(server, version, { instanceId, fullName, branch: null, failed: false, page: 1 }),
       listMirrors(server, fullName)
     ])
-    return { runs, mirrors }
+    return {
+      runs: runs.status === 'fulfilled' ? runs.value.runs : null,
+      mirrors: mirrors.status === 'fulfilled' ? mirrors.value : null,
+      problems: [runs, mirrors].flatMap((part) => (part.status === 'rejected' ? [messageOf(part.reason)] : []))
+    }
   })
 
   orca.panels.handle('watch.list', () => settle(watcher.list))
@@ -314,13 +328,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('projects.list', ({ instanceId, fullName }) => settle(() => projects(instanceId, fullName)))
   orca.panels.handle('links.list', () => settle(links))
   orca.panels.handle('workspace.start', (input) => settle(() => start(input)))
-  orca.panels.handle('agent.start', (input) =>
-    settle(async () => {
-      await orca.host.call('agent.launch', input)
-      await orca.host.call('workspace.open', { workspaceId: input.workspaceId })
-      return null
-    })
-  )
+  orca.panels.handle('agent.start', (input) => settle(() => startAgent(input)))
   orca.panels.handle('workspace.open', ({ key }) => settle(() => openWorkspace(key)))
   watcher.start()
 }
