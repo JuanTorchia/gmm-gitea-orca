@@ -2,6 +2,7 @@
 import { atom, on, type PanelContext, plugin, read, set, update } from 'orca'
 import {
   type Facets,
+  type Header,
   type Instance,
   type Issue,
   type IssueDetail,
@@ -15,13 +16,26 @@ import {
   type Result,
   type Scope
 } from './protocol'
+import { loadSurroundings, reloadRuns, runNotice, watches } from './runs'
+import { isCheckout } from './remote'
 import { buildPrompt, workspaceName } from './start'
 
-export type Tab = 'repo' | 'mine'
-export type Screen = 'list' | 'issue' | 'start' | 'servers'
+export type Tab = 'repo' | 'mine' | 'actions'
+export type Screen = 'list' | 'issue' | 'new' | 'run' | 'start' | 'servers'
 export type Listing = { issues: Issue[]; total: number | null; nextPage: number | null; loading: boolean; error: string | null }
 export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | null; error: string | null }
 export type StartForm = {
+  /** What the workspace is for, by `issueKey` or `runKey`. */
+  key: string
+  instanceId: string
+  fullName: string
+  subject: string
+  back: Screen
+  /** The branch to start from, or null for the project's default. */
+  branch: string | null
+  /** The focused workspace, when it is already on `branch`: an agent can work there. */
+  here: string | null
+  useHere: boolean
   projects: ProjectOption[] | null
   projectId: string | null
   name: string
@@ -60,17 +74,28 @@ export const comment = atom('')
 export const issueBusy = atom(false)
 export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
 
+export type Draft = { title: string; body: string }
+const NO_DRAFT: Draft = { title: '', body: '' }
+/** What is being written for each repository, so that a draft never goes to another one. */
+const drafts = atom<Record<string, Draft>>({})
+/** The repository the open draft is for, whatever is focused meanwhile. */
+export const draftRepo = atom<RepoRef | null>(null)
+export const draftBusy = atom(false)
+export const draftError = atom<string | null>(null)
+
 export const startForm = atom<StartForm | null>(null)
 export const agent = atom('agent', 'claude', { persist: 'plugin' })
 
 export const serverUrl = atom('')
 export const token = atom('')
+/** The header rows being typed, or null to keep what is saved for that server. */
+export const headerRows = atom<Header[] | null>(null)
 export const connecting = atom(false)
 export const connectError = atom<string | null>(null)
 export const confirmingDisconnect = atom<string | null>(null)
 
 /** The worker answers failures as values; a rejection here means that Orca could not run the request. */
-async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
+export async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
   try {
     return await request
   } catch (error) {
@@ -142,12 +167,17 @@ function relist(change: () => void): void {
   void reload()
 }
 
-export const showTab = (next: Tab): void => relist(() => set(tab, next))
+export function showTab(next: Tab): void {
+  if (next !== 'actions') return relist(() => set(tab, next))
+  set(tab, next)
+  void reloadRuns()
+  void loadSurroundings()
+}
 
 export function refresh(): void {
   // Also finds a remote added since the workspace was focused.
-  if (read(tab) === 'repo') void lookUpRepo()
-  else void reload()
+  if (read(tab) === 'mine') void reload()
+  else void lookUpRepo()
 }
 
 async function loadFacets(ref: RepoRef): Promise<void> {
@@ -165,16 +195,21 @@ export function chooseRepo(ref: RepoRef | null): void {
   }
   if (read(tab) === 'repo') relist(change)
   else change()
+  if (read(tab) === 'actions') showTab('actions')
   if (ref) void loadFacets(ref)
 }
 
 let workspaceId: string | null = null
 let lookupAsk = 0
+/** The workspace `lookup` is about, which trails the focused one while Git is read. */
+let lookedUp: string | null = null
 
 async function lookUpRepo(): Promise<void> {
   const mine = ++lookupAsk
+  const asked = workspaceId
   const answer = await ask(plugin.request('repo.lookup', { workspaceId }))
   if (mine !== lookupAsk) return
+  lookedUp = asked
   set(lookupError, answer.ok ? null : answer.error)
   set(lookup, answer.ok ? answer.value : null)
   const found = answer.ok && answer.value.kind === 'found' ? answer.value.repos : []
@@ -183,6 +218,7 @@ async function lookUpRepo(): Promise<void> {
   const same = found.some((ref) => ref.instanceId === current?.instanceId && ref.fullName === current.fullName)
   if (!same) chooseRepo(found[0] ?? null)
   else if (read(tab) === 'repo') void reload()
+  else if (read(tab) === 'actions') showTab('actions')
 }
 
 export function toggleLabel(name: string): void {
@@ -205,6 +241,12 @@ const isOpened = (target: Opened): boolean => {
   return current !== null && keyOf(current) === keyOf(target)
 }
 
+/** The focused workspace's branch, or null on a detached commit. */
+export function focusedBranch(): string | null {
+  const found = read(lookup)
+  return found?.kind === 'found' ? found.branch : null
+}
+
 export function listedInstanceId(): string | null {
   return read(tab) === 'mine' ? (mineInstance()?.id ?? null) : (read(repo)?.instanceId ?? null)
 }
@@ -217,6 +259,39 @@ export async function openIssue(instanceId: string, issue: Issue): Promise<void>
   set(screen, 'issue')
   const answer = await ask(plugin.request('issue.get', refOf(target)))
   if (isOpened(target)) set(opened, answer.ok ? { ...target, issue: answer.value, detail: answer.value } : { ...target, error: answer.error })
+}
+
+const draftKey = ({ instanceId, fullName }: RepoRef) => `${instanceId}:${fullName}`
+export const draftFor = (ref: RepoRef): Draft => read(drafts)[draftKey(ref)] ?? NO_DRAFT
+export const updateDraft = (ref: RepoRef, change: Partial<Draft>): void => update(drafts, (all) => ({ ...all, [draftKey(ref)]: { ...draftFor(ref), ...change } }))
+
+/** The draft stays when the person leaves, until it is sent. */
+export function newIssue(): void {
+  const ref = read(repo)
+  if (!ref) return
+  set(draftRepo, ref)
+  set(draftError, null)
+  set(screen, 'new')
+}
+
+export async function createIssue(): Promise<void> {
+  const ref = read(draftRepo)
+  if (!ref) return
+  const draft = draftFor(ref)
+  const title = draft.title.trim()
+  if (!title || read(draftBusy)) return
+  set(draftBusy, true)
+  set(draftError, null)
+  const answer = await ask(plugin.request('issue.create', { instanceId: ref.instanceId, fullName: ref.fullName, title, body: draft.body.trim() }))
+  set(draftBusy, false)
+  if (!answer.ok) return set(draftError, answer.error)
+  updateDraft(ref, NO_DRAFT)
+  void reload()
+  if (read(screen) !== 'new') return
+  set(opened, { instanceId: ref.instanceId, issue: answer.value, detail: answer.value, error: null })
+  set(comment, '')
+  set(issueNotice, { tone: 'success', text: 'Issue created.' })
+  set(screen, 'issue')
 }
 
 export async function sendComment(): Promise<void> {
@@ -250,59 +325,75 @@ export const updateStart = (change: Partial<StartForm>): void => update(startFor
 export async function prepareStart(): Promise<void> {
   const target = read(opened)
   if (!target?.detail) return
-  set(startForm, {
-    projects: null,
-    projectId: null,
+  await openStart(target.instanceId, {
+    key: keyOf(target),
+    fullName: target.issue.repo,
+    subject: `#${target.issue.number} ${target.issue.title}`,
+    back: 'issue',
+    branch: null,
     name: workspaceName(target.detail),
-    prompt: buildPrompt(target.detail),
-    busy: false,
-    error: null
+    prompt: buildPrompt(target.detail)
   })
+}
+
+type StartSubject = Pick<StartForm, 'key' | 'fullName' | 'subject' | 'back' | 'branch' | 'name' | 'prompt'>
+
+export async function openStart(instanceId: string, subject: StartSubject): Promise<void> {
+  const { fullName, branch } = subject
+  const here = lookedUp === workspaceId && isCheckout(read(lookup), { instanceId, fullName }, branch) ? workspaceId : null
+  set(startForm, { ...subject, instanceId, here, useHere: here !== null && read(agent) !== 'none', projects: null, projectId: null, busy: false, error: null })
   set(screen, 'start')
-  const answer = await ask(plugin.request('projects.list', { instanceId: target.instanceId, fullName: target.issue.repo }, { timeoutMs: START_TIMEOUT_MS }))
-  if (!isOpened(target)) return
+  const answer = await ask(plugin.request('projects.list', { instanceId, fullName }, { timeoutMs: START_TIMEOUT_MS }))
+  if (read(startForm)?.key !== subject.key) return
   if (!answer.ok) return updateStart({ projects: [], error: answer.error })
-  updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.matches)?.id ?? null })
+  updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.remote !== null)?.id ?? null })
 }
 
 export async function startWorkspace(): Promise<void> {
-  const target = read(opened)
   const form = read(startForm)
-  const project = form?.projects?.find((entry) => entry.id === form.projectId)
-  if (!target || !form || !project || form.busy) return
-  updateStart({ busy: true, error: null })
-  const answer = await ask(
-    plugin.request(
+  if (!form || form.busy) return
+  const chosen = read(agent) === 'none' ? null : read(agent)
+  const project = form.projects?.find((entry) => entry.id === form.projectId)
+  let request: Promise<Result<unknown>>
+  if (form.useHere && form.here && form.branch && chosen) {
+    const { instanceId, fullName, branch } = form
+    request = plugin.request('agent.start', { instanceId, fullName, branch, workspaceId: form.here, agent: chosen, prompt: form.prompt }, { timeoutMs: START_TIMEOUT_MS })
+  } else if (project) {
+    request = plugin.request(
       'workspace.start',
       {
-        issueKey: keyOf(target),
+        key: form.key,
         projectId: project.id,
         hostId: project.hostId,
         name: form.name.trim(),
-        agent: read(agent) === 'none' ? null : read(agent),
+        // Orca fetches a remote branch before it starts from it.
+        base: form.branch && project.remote ? `${project.remote}/${form.branch}` : null,
+        agent: chosen,
         prompt: form.prompt
       },
       { timeoutMs: START_TIMEOUT_MS }
     )
-  )
-  if (!isOpened(target)) return
+  } else return
+  updateStart({ busy: true, error: null })
+  const answer = await ask(request)
+  if (read(startForm)?.key !== form.key) return
   if (!answer.ok) return updateStart({ busy: false, error: answer.error })
   set(startForm, null)
-  set(issueNotice, { tone: 'success', text: `Workspace ${answer.value.name} started.` })
-  set(screen, 'issue')
+  const notice = { tone: 'success' as const, text: form.useHere ? 'Agent started in this workspace.' : `Workspace ${form.name.trim()} started.` }
+  set(form.back === 'run' ? runNotice : issueNotice, notice)
+  set(screen, form.back)
 }
 
-export async function openWorkspace(): Promise<void> {
-  const target = read(opened)
-  if (!target) return
-  const answer = await ask(plugin.request('workspace.open', { issueKey: keyOf(target) }))
-  if (!answer.ok) set(issueNotice, { tone: 'danger', text: answer.error })
+export async function openWorkspace(key: string): Promise<void> {
+  const answer = await ask(plugin.request('workspace.open', { key }))
+  if (!answer.ok) set(read(screen) === 'run' ? runNotice : issueNotice, { tone: 'danger', text: answer.error })
 }
 
 /** `url` fills the form for a server the person is about to connect. */
 export function showServers(url = ''): void {
   set(serverUrl, url)
   set(token, '')
+  set(headerRows, null)
   set(connectError, null)
   set(confirmingDisconnect, null)
   set(screen, 'servers')
@@ -312,17 +403,24 @@ export async function connect(): Promise<void> {
   if (read(connecting)) return
   set(connecting, true)
   set(connectError, null)
-  const answer = await ask(plugin.request('instances.connect', { url: read(serverUrl), token: read(token) }, { timeoutMs: 60_000 }))
+  const headers = read(headerRows)
+  const answer = await ask(plugin.request('instances.connect', { url: read(serverUrl), token: read(token), ...(headers ? { headers } : {}) }, { timeoutMs: 60_000 }))
   set(connecting, false)
   if (!answer.ok) return set(connectError, answer.error)
   set(serverUrl, '')
   set(token, '')
+  set(headerRows, null)
   set(screen, 'list')
 }
 
 export async function disconnect(id: string): Promise<void> {
   set(confirmingDisconnect, null)
   const answer = await ask(plugin.request('instances.disconnect', { id }))
+  if (!answer.ok) set(connectError, answer.error)
+}
+
+export async function allowChanges(id: string, allow: boolean): Promise<void> {
+  const answer = await ask(plugin.request('instances.allowChanges', { id, allow }))
   if (!answer.ok) set(connectError, answer.error)
 }
 
@@ -337,9 +435,11 @@ export function setup(ctx: PanelContext): void {
   workspaceId = null
   listAsk = 0
   lookupAsk = 0
+  lookedUp = null
   ctx.subscriptions.push(
     plugin.on('instances.changed', useInstances),
     plugin.on('links.changed', (all) => set(links, all)),
+    plugin.on('watches.changed', (all) => set(watches, all)),
     on('workspace.changed', ({ context }) => {
       // Also sent when terminals open or close, which changes nothing here.
       const next = context?.workspaceId ?? null
@@ -352,5 +452,6 @@ export function setup(ctx: PanelContext): void {
     if (answer.ok) useInstances(answer.value)
     else set(lookupError, answer.error)
   })
+  void ask(plugin.request('watch.list')).then((answer) => answer.ok && set(watches, answer.value))
   void ask(plugin.request('links.list')).then((answer) => answer.ok && set(links, answer.value))
 }

@@ -2,9 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "gmm-gitea",
-  "name": "GMM Gitea & Forgejo Issues",
-  "version": "0.1.0",
-  "description": "Gitea, Forgejo and Codeberg issues in Orca's sidebar: browse and filter them, read one, and start a workspace with an agent from it. Several instances at once. Unofficial, not affiliated with Gitea, Forgejo or Codeberg.",
+  "name": "GMM Gitea & Forgejo",
+  "version": "0.2.0",
+  "description": "Gitea, Forgejo and Codeberg in Orca's sidebar: issues and Actions runs with their logs, and a workspace with an agent from an issue or a failed run. Several instances at once. Unofficial, not affiliated with Gitea, Forgejo or Codeberg.",
   "author": { "name": "Juan Torchia", "url": "https://github.com/JuanTorchia" },
   "repository": "https://github.com/JuanTorchia/gmm-gitea-orca",
   "homepage": "https://github.com/JuanTorchia/gmm-gitea-orca",
@@ -12,7 +12,7 @@
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/cover.png",
-    "alt": "GMM Gitea & Forgejo Issues views: repository issues with filters, issue details with Markdown and comments, and Start workspace with agent picker."
+    "alt": "GMM Gitea & Forgejo views: repository issues with filters, a failed Actions run with its log, and Start agent with the prompt to fix it."
   },
   "screenshots": [
     {
@@ -26,9 +26,14 @@
       "caption": "Read issue details and start an Orca workspace with an agent in one flow"
     },
     {
+      "path": "docs/images/actions.png",
+      "alt": "Actions tab with the branch's runs, runner, mirror and notifications switch, beside a failed run with its jobs and the log of the failed step.",
+      "caption": "Follow CI runs, read the log of a failed job, and fix it with an agent"
+    },
+    {
       "path": "docs/images/servers.png",
-      "alt": "Servers view showing a connected Gitea server, built-in Codeberg access, and the Connect a server form beside public Codeberg issues browsed without a token.",
-      "caption": "Connect multiple Gitea or Forgejo instances, with Codeberg ready out of the box"
+      "alt": "Servers view with a connected server, Codeberg and a changes switch, beside the Connect a server form with Cloudflare Access headers.",
+      "caption": "Connect multiple Gitea or Forgejo instances, also behind an access proxy, with Codeberg ready out of the box"
     }
   ],
   "engines": { "orca": ">=1.4.259" },
@@ -39,11 +44,14 @@
     "panels": [
       {
         "id": "issues",
-        "title": "Gitea Issues",
+        "title": "Gitea & Forgejo",
         "icon": "flag",
         "entry": "src/panel.tsx",
         "ui": "components"
       }
+    ],
+    "statusBarItems": [
+      { "id": "ci", "text": "CI", "icon": "activity", "tooltip": "CI of the repositories you watch" }
     ]
   },
   "capabilities": [
@@ -52,6 +60,7 @@
     { "kind": "workspace:read" },
     { "kind": "workspace:write" },
     { "kind": "workspace:create" },
-    { "kind": "agent:launch" }
+    { "kind": "agent:launch" },
+    { "kind": "notifications:show" }
   ]
 }

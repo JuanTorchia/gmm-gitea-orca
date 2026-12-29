@@ -1,5 +1,5 @@
 // Git remotes and server addresses, with no I/O.
-import type { Instance, RepoRef } from './protocol'
+import type { Header, Instance, RepoLookup, RepoRef } from './protocol'
 
 export const CODEBERG: Instance = {
   id: 'codeberg',
@@ -36,6 +36,25 @@ export function normalizeBaseUrl(input: string): string {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The server URL must start with https:// or http://.')
   if (url.username || url.password) throw new Error('Leave the user name and password out of the URL, and use a token instead.')
   return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '')
+}
+
+/** Set by the plugin or by HTTP itself. */
+const RESERVED_HEADERS = /^(authorization|host|accept|user-agent|connection|keep-alive|upgrade|expect|te|trailer|transfer-encoding|content-.*)$/i
+
+/** The headers a person typed, without the empty rows; throws with a message that never quotes a value. */
+export function cleanHeaders(rows: Header[]): Header[] {
+  const headers = rows.map(({ name, value }) => ({ name: name.trim(), value: value.trim() })).filter(({ name, value }) => name || value)
+  const seen = new Set<string>()
+  for (const { name, value } of headers) {
+    if (!name) throw new Error('An access header has a value but no name.')
+    if (!/^[\w!#$%&'*+.^`|~-]+$/.test(name)) throw new Error('A header name can only have letters, digits and dashes, such as CF-Access-Client-Id.')
+    if (RESERVED_HEADERS.test(name)) throw new Error(`The header ${name} cannot be changed: the plugin sets it.`)
+    if (!value) throw new Error(`The header ${name} has no value.`)
+    if (!/^[\x20-\x7e]+$/.test(value)) throw new Error(`The value of ${name} has characters a header cannot carry.`)
+    if (seen.has(name.toLowerCase())) throw new Error(`The header ${name} is there twice.`)
+    seen.add(name.toLowerCase())
+  }
+  return headers
 }
 
 export const labelOf = (url: string): string => url.replace(/^https?:\/\//, '')
@@ -130,6 +149,22 @@ export function matchRemotes(remotes: Remote[], instances: Instance[]): (RepoRef
 
 /** Gitea owner and repository names ignore case. */
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+/**
+ * The remote a folder is a checkout of. Only the first one counts: in a fork, the repository it came from
+ * is a remote too, and its branches have the same names. When the first is on a server that is not
+ * connected, the same owner and name there make it a mirror, and any other a fork.
+ */
+export function ownRemote([first]: Remote[], [repo]: { fullName: string; remote: string }[]): string | null {
+  if (!first || !repo) return null
+  return repo.remote === first.name || sameRepo(first.path.split('/').slice(-2).join('/'), repo.fullName) ? repo.remote : null
+}
+
+/** Whether a workspace is on `branch` of that repository. */
+export function isCheckout(found: RepoLookup | null, ref: RepoRef, branch: string | null): boolean {
+  if (found?.kind !== 'found' || branch === null || found.branch !== branch) return false
+  return found.repos.some((repo) => repo.remote === found.own && repo.instanceId === ref.instanceId && sameRepo(repo.fullName, ref.fullName))
+}
 
 /** A first guess at the web address of an unknown server. */
 export const guessUrl = (remote: Remote): string => `https://${remote.ssh ? remote.hostname : remote.host}`

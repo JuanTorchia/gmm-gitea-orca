@@ -1,10 +1,36 @@
 # Changelog
 
-All notable changes to **GMM Gitea & Forgejo Issues** are documented in this file.
+All notable changes to **GMM Gitea & Forgejo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
+
+### Updating from 0.1.0
+
+Orca asks you to approve this update, and keeps 0.1.0 running until you do. It adds two things:
+
+- **Show desktop notifications** (`notifications:show`), to tell you when CI or a mirror starts failing and when it works again.
+- **A status bar item**, which shows how many of the workflows and mirrors you watch are failing. It appears once you watch a repository.
+
+**Notifications are off.** You turn them on for each repository in **Actions**, with **Notify me about this repository**. Until then the plugin shows none and makes no periodic requests. The rest of the plugin works the same without them. Because of the status bar item, Orca keeps the plugin's worker running while the plugin is enabled.
+
+Your servers, tokens and started workspaces are kept.
+
+### Added
+
+- **Access headers** per server, for instances behind Cloudflare Access or another proxy that asks for sign-in. Their values are kept in the system keyring and sent only to that server. A redirect to a sign-in page now says what to add.
+- **Actions** tab with the runs of the focused branch and its pull request, or of the whole repository, their jobs, and the runners. It works with Forgejo 12, Gitea 1.25 and newer.
+- Job logs, with what looks like a secret masked, and buttons to run again or cancel, on servers that offer them. The buttons stay off until you allow changes for that server.
+- **Fix with an agent** on a failed run: starts an agent with the failed jobs and their logs, in the current workspace or in a new one from the run's branch.
+- The state of the repository's push mirrors, with the error of one that fails.
+- **New issue**, on servers where you allow changes.
+- **Notify me about this repository**, off by default: a notification when CI or a mirror starts failing and when it works again, and the count in the status bar.
+
+### Changed
+
+- The plugin is now called **GMM Gitea & Forgejo**, since it does more than issues. Its panel is **Gitea & Forgejo**, with **Issues**, **My issues** and **Actions**. The identifier is the same, so saved servers and tokens stay.
+- Connecting a server again with the token left empty keeps its token. To read it without an account, disconnect it first.
 
 ### Fixed
 

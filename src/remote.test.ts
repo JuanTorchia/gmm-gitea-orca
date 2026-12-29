@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Instance } from './protocol'
-import { CODEBERG, gitRemoteArgs, isInsecure, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes } from './remote'
+import { cleanHeaders, CODEBERG, gitRemoteArgs, isInsecure, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes } from './remote'
 
 const server = (id: string, url: string, sshHost: string | null = null): Instance => ({ id, url, label: id, login: 'juan', sshHost })
 const names = (remote: string, ...instances: Instance[]) =>
@@ -13,6 +13,16 @@ test('normalizes what a person types as the server URL', () => {
   assert.throws(() => normalizeBaseUrl('ftp://example.com'), /https:\/\//)
   assert.throws(() => normalizeBaseUrl('https://juan:secret@example.com'), /token instead/)
   assert.throws(() => normalizeBaseUrl('  '), /Enter the server URL/)
+})
+
+test('checks access headers without quoting their values', () => {
+  assert.deepEqual(cleanHeaders([{ name: ' X-Key ', value: ' abc ' }, { name: '', value: ' ' }]), [{ name: 'X-Key', value: 'abc' }])
+  assert.throws(() => cleanHeaders([{ name: 'X Key', value: 'abc' }]), /letters, digits and dashes/)
+  assert.throws(() => cleanHeaders([{ name: 'authorization', value: 'abc' }]), /the plugin sets it/)
+  assert.throws(() => cleanHeaders([{ name: 'X-Key', value: '' }]), /has no value/)
+  assert.throws(() => cleanHeaders([{ name: '', value: 'abc' }]), /no name/)
+  assert.throws(() => cleanHeaders([{ name: 'X-Key', value: 'a' }, { name: 'x-key', value: 'b' }]), /twice/)
+  assert.throws(() => cleanHeaders([{ name: 'X-Key', value: 'se\ncret' }]), (error) => !String(error).includes('cret'))
 })
 
 test('warns about plain http only outside this computer', () => {

@@ -1,6 +1,6 @@
 import { assert, type MockRequests, mockHost, mount, type TestPanel, test } from 'orca/testing'
 import * as panel from './panel'
-import { CODEBERG_REPO, INSTANCE, ISSUES, requests } from './fixtures'
+import { CODEBERG_REPO, INSTANCE, ISSUES, JOBS, requests } from './fixtures'
 
 async function open(over: MockRequests = {}, persisted: Record<string, unknown> = {}) {
   const host = mockHost({ requests: { ...requests(), ...over }, results: { 'shell.openExternal': { opened: true } } })
@@ -67,12 +67,12 @@ test('loads the next page after the first', async () => {
 
 test('shows my issues across repositories', async () => {
   const view = await open()
-  await view.select({ label: 'Issues', type: 'Tabs' }, 'mine')
+  await view.select({ label: 'View', type: 'Tabs' }, 'mine')
   await view.select({ label: 'Show' }, 'created')
   assert.deepEqual(asked(view, 'issues.list').at(-1), { instanceId: 'main', scope: 'created', state: 'open', search: '', page: 1 })
   assert.ok(view.find({ text: /acme\/storefront#1/ }))
   // The repository tab is right at once, without a new lookup.
-  await view.select({ label: 'Issues', type: 'Tabs' }, 'repo')
+  await view.select({ label: 'View', type: 'Tabs' }, 'repo')
   assert.equal(asked(view, 'issues.list').at(-1)?.repo, 'acme/storefront')
   await done(view)
 })
@@ -118,6 +118,47 @@ test('reads an issue, opens it in the browser, comments and closes', async () =>
   await done(view)
 })
 
+test('creates an issue where changes are allowed', async () => {
+  const view = await open()
+  assert.equal(view.find({ text: 'New issue' }), null)
+  await view.post('instances.changed', [{ ...INSTANCE, allowChanges: true }])
+  await view.press({ text: 'New issue' })
+  assert.equal(view.find({ type: 'Button', text: 'Create issue' })?.disabled, true)
+  await view.type({ label: 'Title' }, 'It breaks')
+  await view.type({ label: 'Description' }, 'Always')
+  await view.press({ text: 'Create issue' })
+  assert.deepEqual(asked(view, 'issue.create'), [{ instanceId: 'main', fullName: 'acme/storefront', title: 'It breaks', body: 'Always' }])
+  assert.ok(view.find({ text: 'Issue created.' }))
+  assert.ok(view.find({ text: 'Start workspace' }))
+  await done(view)
+})
+
+test('a draft stays with the repository it was written for', async () => {
+  const found = (fullName: string) => ({ ok: true as const, value: { kind: 'found' as const, repos: [{ instanceId: 'main', fullName, remote: 'origin' }], own: 'origin', branch: 'main' } })
+  const view = await open({
+    'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] },
+    'repo.lookup': ({ workspaceId }) => (workspaceId === 'w1' ? found('acme/private') : workspaceId === 'w2' ? found('acme/public-docs') : { ok: true, value: { kind: 'no-workspace' } })
+  })
+  const focus = (workspaceId: string) => view.emit('workspace.changed', { context: { workspaceId, branch: 'main', displayName: workspaceId, terminals: [] } })
+  await view.press({ text: 'New issue' })
+  await view.type({ label: 'Title' }, 'A secret plan')
+  await focus('w3')
+  assert.ok(view.find({ text: 'Cancel' }))
+  await focus('w2')
+  assert.ok(view.find({ text: 'acme/private · git.example.com' }))
+  await view.press({ text: 'Cancel' })
+  await view.press({ text: 'New issue' })
+  assert.equal(view.valueOf({ label: 'Title' }), '')
+  await view.press({ text: 'Cancel' })
+  await focus('w1')
+  await view.press({ text: 'New issue' })
+  assert.equal(view.valueOf({ label: 'Title' }), 'A secret plan')
+  await focus('w2')
+  await view.press({ text: 'Create issue' })
+  assert.deepEqual(asked(view, 'issue.create').map((input) => input.fullName), ['acme/private'])
+  await done(view)
+})
+
 test('starts a workspace from an issue', async () => {
   const view = await open()
   await view.press({ type: 'ListItem', text: /Checkout fails/ })
@@ -128,16 +169,16 @@ test('starts a workspace from an issue', async () => {
   await view.select({ label: 'Agent' }, 'codex')
   await view.press({ type: 'Button', text: 'Start' })
   const [input] = asked(view, 'workspace.start')
-  assert.deepEqual([input.issueKey, input.projectId, input.agent], ['main:acme/storefront#1', 'p1', 'codex'])
+  assert.deepEqual([input.key, input.projectId, input.agent], ['main:acme/storefront#1', 'p1', 'codex'])
   assert.ok(view.find({ text: /Workspace 1-checkout-fails-with-a-coupon started/ }))
   await view.post('links.changed', { 'main:acme/storefront#1': { workspaceId: 'w9', name: 'x' } })
   await view.press({ text: 'Open workspace' })
-  assert.deepEqual(asked(view, 'workspace.open'), [{ issueKey: 'main:acme/storefront#1' }])
+  assert.deepEqual(asked(view, 'workspace.open'), [{ key: 'main:acme/storefront#1' }])
   await done(view)
 })
 
 test('asks for a project when none has the repository', async () => {
-  const view = await open({ 'projects.list': { ok: true, value: [{ id: 'p2', name: 'Other', hostId: null, matches: false }] } })
+  const view = await open({ 'projects.list': { ok: true, value: [{ id: 'p2', name: 'Other', hostId: null, remote: null }] } })
   await view.press({ type: 'ListItem', text: /Checkout fails/ })
   await view.press({ text: 'Start workspace' })
   assert.ok(view.find({ text: /No project in Orca has acme\/storefront/ }))
@@ -153,6 +194,157 @@ test('says why a project on a WSL host is missing', async () => {
   await done(view)
 })
 
+test("shows the branch's runs, and the jobs of one", async () => {
+  const view = await open()
+  await view.select({ label: 'View', type: 'Tabs' }, 'actions')
+  assert.deepEqual(asked(view, 'runs.list'), [{ instanceId: 'main', fullName: 'acme/storefront', branch: 'fix/coupon', failed: false, page: 1 }])
+  assert.ok(view.find({ text: 'Pull request #7: Fix coupons' }))
+  assert.ok(view.find({ text: 'Runners: builder (idle)' }))
+  await view.press({ text: 'All branches' })
+  await view.toggle({ label: 'Failed only' })
+  assert.deepEqual(asked(view, 'runs.list').at(-1), { instanceId: 'main', fullName: 'acme/storefront', branch: null, failed: true, page: 1 })
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  assert.deepEqual(asked(view, 'run.get'), [{ instanceId: 'main', fullName: 'acme/storefront', id: 142 }])
+  assert.ok(view.find({ text: 'Unit tests' }))
+  await done(view)
+})
+
+test('says when a server lists only the jobs that started', async () => {
+  const features = { runs: true, jobs: false, logs: false, cancel: false, rerun: false }
+  const view = await open({ 'run.get': { ok: true, value: { ...JOBS, features, partial: true, server: 'Forgejo 15.0.3' } } }, { tab: 'actions' })
+  await view.press({ type: 'ListItem', text: /lint\.yml/ })
+  assert.ok(view.find({ text: /The API of Forgejo 15\.0\.3 has no logs, cancel, run again\. Forgejo 17 does/ }))
+  assert.equal(view.find({ text: 'Show log' }), null)
+  assert.equal(view.find({ text: /allow changes/ }), null)
+  await done(view)
+})
+
+test('shows the log of a failed job, and runs it again once changes are allowed', async () => {
+  const view = await open({}, { tab: 'actions' })
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  assert.deepEqual(asked(view, 'job.log'), [{ instanceId: 'main', fullName: 'acme/storefront', jobId: 2 }])
+  assert.match(String(view.find({ type: 'CodeView' })?.props.code), /expected 90/)
+  const cards = () => view.findAll({ type: 'Card' }).map((card) => [card.text.includes('of the step Unit tests'), card.text.includes('The log of the job')])
+  assert.deepEqual(cards(), [[false, false], [true, false]])
+  await view.press({ text: 'Show log' })
+  assert.deepEqual(cards(), [[false, true], [false, false]])
+  assert.match(String(view.find({ type: 'CodeView' })?.props.code), /Built in/)
+  assert.equal(view.find({ text: 'Run again' }), null)
+  assert.ok(view.find({ text: /allow changes for git\.example\.com under Servers/ }))
+
+  await view.post('instances.changed', [{ ...INSTANCE, allowChanges: true }])
+  await view.press({ text: 'Run this job again' })
+  await view.press({ text: 'Run again' })
+  assert.deepEqual(asked(view, 'run.rerun').map((input) => input.jobId), [2, null])
+  assert.ok(view.find({ text: /Running again/ }))
+  await done(view)
+})
+
+test('starts an agent on a failed run, here or in a new workspace from its branch', async () => {
+  const view = await open({}, { tab: 'actions' })
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  await view.press({ text: 'Fix with an agent' })
+  assert.equal(view.valueOf({ label: 'Where' }), 'here')
+  assert.match(String(view.valueOf({ label: 'Prompt' })), /expected 90 but got 89\.99/)
+  await view.press({ type: 'Button', text: 'Start' })
+  assert.deepEqual(asked(view, 'agent.start').map(({ workspaceId, agent }) => [workspaceId, agent]), [['w1', 'claude']])
+  assert.ok(view.find({ text: 'Agent started in this workspace.' }))
+
+  await view.press({ text: 'Fix with an agent' })
+  await view.select({ label: 'Where' }, 'new')
+  assert.ok(view.find({ text: 'Starts from fix/coupon.' }))
+  await view.press({ type: 'Button', text: 'Start' })
+  const [input] = asked(view, 'workspace.start')
+  assert.deepEqual([input.key, input.base, input.name], ['main:acme/storefront!run142', 'origin/fix/coupon', 'fix-ci-42-round-the-coupon-discount'])
+  await view.post('links.changed', { 'main:acme/storefront!run142': { workspaceId: 'w9', name: 'x' } })
+  assert.ok(view.find({ text: 'Open workspace' }))
+  await done(view)
+})
+
+test('offers the focused workspace only when it is on the branch of that very repository', async () => {
+  let release = () => {}
+  const slow = new Promise<void>((resolve) => (release = resolve))
+  const found = (repos: { instanceId: string; fullName: string; remote: string }[]) => ({ ok: true as const, value: { kind: 'found' as const, repos, own: 'origin', branch: 'fix/coupon' } })
+  const own = { instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }
+  const view = await open(
+    {
+      'repo.lookup': async ({ workspaceId }) => {
+        if (workspaceId === 'docs') return found([{ ...own, fullName: 'acme/public-docs' }])
+        if (workspaceId === 'server') return found([{ ...own, instanceId: 'other' }])
+        if (workspaceId === 'fork') return found([{ ...own, fullName: 'juan/storefront' }, { ...own, remote: 'upstream' }])
+        if (workspaceId === 'slow') await slow
+        return found([own])
+      }
+    },
+    { tab: 'actions' }
+  )
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  const offered = async (workspaceId: string) => {
+    await view.emit('workspace.changed', { context: { workspaceId, branch: 'fix/coupon', displayName: workspaceId, terminals: [] } })
+    await view.press({ text: 'Fix with an agent' })
+    const here = view.find({ label: 'Where' }) !== null
+    await view.press({ text: 'Cancel' })
+    return here
+  }
+  assert.equal(await offered('w1'), true)
+  for (const workspaceId of ['docs', 'server', 'fork']) assert.equal(await offered(workspaceId), false, workspaceId)
+  await offered('w1')
+  // Until its remotes are read, nothing says what the newly focused one is.
+  const focused = view.emit('workspace.changed', { context: { workspaceId: 'slow', branch: 'fix/coupon', displayName: 'slow', terminals: [] } })
+  const pressed = view.press({ text: 'Fix with an agent' })
+  for (let turn = 0; turn < 100 && !view.find({ label: 'Agent' }); turn++) await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(view.find({ label: 'Agent' }))
+  assert.equal(view.find({ label: 'Where' }), null)
+  release()
+  await Promise.all([focused, pressed])
+  await view.unmount()
+})
+
+test('warns about a mirror that fails', async () => {
+  const view = await open({}, { tab: 'actions' })
+  assert.ok(view.find({ text: /^Mirror to github\.com\/acme\/storefront: synced/ }))
+  await done(view)
+  const failing = await open({ 'mirrors.list': { ok: true, value: [{ target: 'github.com/acme/storefront', syncedAt: 1, error: 'push failed' }] } }, { tab: 'actions' })
+  assert.ok(failing.summary().some((line) => /The mirror to github\.com\/acme\/storefront is failing/.test(line)))
+  await done(failing)
+})
+
+test('watches the repository when asked to', async () => {
+  const view = await open({}, { tab: 'actions' })
+  const box = () => view.valueOf({ label: 'Notify me about this repository' })
+  assert.equal(box(), false)
+  await view.toggle({ label: 'Notify me about this repository' })
+  assert.deepEqual(asked(view, 'watch.set'), [{ instanceId: 'main', fullName: 'acme/storefront', on: true }])
+  await view.post('watches.changed', [{ instanceId: 'main', fullName: 'acme/storefront' }])
+  assert.equal(box(), true)
+  await done(view)
+  const partly = await open({ 'watch.set': { ok: true, value: 'This repository has no Actions.' } }, { tab: 'actions' })
+  await partly.toggle({ label: 'Notify me about this repository' })
+  assert.ok(partly.find({ text: 'This repository has no Actions.' }))
+  await done(partly)
+})
+
+test('cancels a run that has not finished', async () => {
+  const view = await open(
+    { 'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] }, 'run.get': { ok: true, value: { ...JOBS, run: { ...JOBS.run, status: 'running' } } } },
+    { tab: 'actions' }
+  )
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  assert.equal(view.find({ text: 'Run again' }), null)
+  await view.press({ text: 'Cancel run' })
+  assert.deepEqual(asked(view, 'run.cancel'), [{ instanceId: 'main', fullName: 'acme/storefront', id: 142 }])
+  await done(view)
+})
+
+test('changes stay off until the person allows them', async () => {
+  const view = await open()
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  assert.equal(view.valueOf({ label: 'Allow changes from this panel' }), false)
+  await view.toggle({ label: 'Allow changes from this panel' })
+  assert.deepEqual(asked(view, 'instances.allowChanges'), [{ id: INSTANCE.id, allow: true }])
+  await done(view)
+})
+
 test('connects an unknown server from the workspace', async () => {
   const view = await open({ 'repo.lookup': { ok: true, value: { kind: 'unmatched', host: 'git.new.example', url: 'https://git.new.example' } } })
   await view.press({ text: 'Connect' })
@@ -162,6 +354,32 @@ test('connects an unknown server from the workspace', async () => {
   await view.press({ type: 'Button', text: 'Connect' })
   assert.deepEqual(asked(view, 'instances.connect'), [{ url: 'https://git.new.example', token: 'abc' }])
   assert.ok(!JSON.stringify(view.persisted).includes('abc'))
+  await done(view)
+})
+
+test('sends the access headers a person types, and nothing when they stay as saved', async () => {
+  const view = await open({ 'instances.list': { ok: true, value: [{ ...INSTANCE, headerNames: ['X-Key'] }] } })
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  await view.type({ label: 'Server URL' }, 'https://git.new.example')
+  await view.toggle({ type: 'Collapsible' })
+  await view.press({ text: 'Cloudflare Access' })
+  assert.equal(view.valueOf({ label: 'Header 1' }), 'CF-Access-Client-Id')
+  assert.equal(view.find({ label: 'Value 2' })?.props.type, 'password')
+  await view.type({ label: 'Value 1' }, 'id')
+  await view.type({ label: 'Value 2' }, 'hidden')
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.deepEqual(asked(view, 'instances.connect').at(-1)?.headers, [
+    { name: 'CF-Access-Client-Id', value: 'id' },
+    { name: 'CF-Access-Client-Secret', value: 'hidden' }
+  ])
+  assert.ok(!JSON.stringify(view.persisted).includes('hidden'))
+
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  await view.type({ label: 'Server URL' }, INSTANCE.url)
+  await view.toggle({ type: 'Collapsible' })
+  assert.ok(view.find({ text: 'Saved: X-Key' }))
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.equal(asked(view, 'instances.connect').at(-1)?.headers, undefined)
   await done(view)
 })
 
