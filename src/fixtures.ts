@@ -4,7 +4,7 @@ import type { Instance, Issue, IssueDetail, JobList, RepoLookup, Run } from './p
 import { CODEBERG } from './remote'
 
 export const INSTANCE: Instance = { id: 'main', url: 'https://git.example.com', label: 'git.example.com', login: 'juan', sshHost: null }
-export const CODEBERG_REPO: RepoLookup = { kind: 'found', repos: [{ instanceId: 'codeberg', fullName: 'forgejo/forgejo', remote: 'origin' }], branch: 'main' }
+export const CODEBERG_REPO: RepoLookup = { kind: 'found', repos: [{ instanceId: 'codeberg', fullName: 'forgejo/forgejo', remote: 'origin' }], own: 'origin', branch: 'main' }
 
 const issue = (number: number, title: string, over: Partial<Issue> = {}): Issue => ({
   number,
@@ -77,7 +77,7 @@ export const requests = (): MockRequests => ({
   'instances.list': { ok: true, value: [INSTANCE, CODEBERG] },
   'instances.connect': { ok: true, value: INSTANCE },
   'instances.disconnect': { ok: true, value: null },
-  'repo.lookup': { ok: true, value: { kind: 'found', repos: [{ instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }], branch: 'fix/coupon' } },
+  'repo.lookup': { ok: true, value: { kind: 'found', repos: [{ instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }], own: 'origin', branch: 'fix/coupon' } },
   'issues.list': { ok: true, value: { issues: ISSUES, total: 3, nextPage: 2 } },
   'issues.facets': { ok: true, value: { labels: ['bug', 'feature'], milestones: ['v1.2'] } },
   'issue.get': { ok: true, value: detail() },

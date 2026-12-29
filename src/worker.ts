@@ -5,7 +5,7 @@ import * as actions from './actions'
 import * as gitea from './gitea'
 import { listMirrors } from './mirrors'
 import type { AgentInput, ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
-import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isCheckout, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
+import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isCheckout, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, ownRemote, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
 import { createWatcher } from './watcher'
 
 const INSTANCES = 'instances'
@@ -115,6 +115,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     else await orca.secrets.delete(tokenKey(id))
     if (headers.length > 0) await orca.secrets.set(headersKey(id), JSON.stringify(headers))
     else await orca.secrets.delete(headersKey(id))
+    versions.delete(id)
+    watcher.retry(id)
     const list = await saved()
     await saveInstances(known ? list.map((entry) => (entry.id === id ? instance : entry)) : [...list, instance])
     return instance
@@ -149,7 +151,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const remotes = await readRemotes(workspace.path)
     if (remotes.length === 0) return { kind: 'no-remote' }
     const repos = matchRemotes(remotes, await instances())
-    if (repos.length > 0) return { kind: 'found', repos, branch: workspace.branch }
+    if (repos.length > 0) return { kind: 'found', repos, own: ownRemote(remotes, repos), branch: workspace.branch }
     const remote = remotes.find((entry) => !isOtherForge(entry.hostname)) ?? remotes[0]
     return { kind: 'unmatched', host: remote.hostname, url: guessUrl(remote) }
   }

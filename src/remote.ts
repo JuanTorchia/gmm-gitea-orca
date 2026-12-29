@@ -151,13 +151,19 @@ export function matchRemotes(remotes: Remote[], instances: Instance[]): (RepoRef
 export const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 /**
- * Whether a workspace is on `branch` of that repository. Only its first remote counts: in a fork, the
- * repository it came from is a remote too, and its branches have the same names.
+ * The remote a folder is a checkout of. Only the first one counts: in a fork, the repository it came from
+ * is a remote too, and its branches have the same names. When the first is on a server that is not
+ * connected, the same owner and name there make it a mirror, and any other a fork.
  */
+export function ownRemote([first]: Remote[], [repo]: { fullName: string; remote: string }[]): string | null {
+  if (!first || !repo) return null
+  return repo.remote === first.name || sameRepo(first.path.split('/').slice(-2).join('/'), repo.fullName) ? repo.remote : null
+}
+
+/** Whether a workspace is on `branch` of that repository. */
 export function isCheckout(found: RepoLookup | null, ref: RepoRef, branch: string | null): boolean {
   if (found?.kind !== 'found' || branch === null || found.branch !== branch) return false
-  const [own] = found.repos
-  return found.repos.some((repo) => repo.remote === own.remote && repo.instanceId === ref.instanceId && sameRepo(repo.fullName, ref.fullName))
+  return found.repos.some((repo) => repo.remote === found.own && repo.instanceId === ref.instanceId && sameRepo(repo.fullName, ref.fullName))
 }
 
 /** A first guess at the web address of an unknown server. */

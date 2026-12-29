@@ -17,10 +17,12 @@ test('asks a repository that keeps failing less often, says so once, and goes ba
       log: (line: string) => void logs.push(line)
     } as unknown as OrcaWorkerApi
     let down = true
+    let partly = false
     let minute = 0
     const asked: number[] = []
     const watcher = createWatcher(orca, async () => {
       asked.push(minute)
+      if (partly) return { runs: null, mirrors: [], problems: ['no Actions'] }
       if (down) throw new Error('the token was revoked')
       return { runs: [], mirrors: [], problems: [] }
     })
@@ -37,10 +39,20 @@ test('asks a repository that keeps failing less often, says so once, and goes ba
     await pass(100)
     assert.deepEqual(asked, [0, 1, 3, 7, 15, 31, 61, 91])
     assert.equal(logs.length, 1)
+    watcher.retry('b')
+    await pass(1)
+    assert.equal(asked.at(-1), 91)
+    watcher.retry('a')
+    await pass(2)
+    assert.deepEqual(asked.slice(-2), [102, 103])
     down = false
     asked.length = 0
-    await pass(24)
-    assert.deepEqual(asked, [121, 122, 123, 124])
+    await pass(4)
+    assert.deepEqual(asked, [105, 106, 107])
+    partly = true
+    asked.length = 0
+    await pass(5)
+    assert.deepEqual(asked, [108, 109, 110, 111, 112])
   } finally {
     mock.timers.reset()
   }

@@ -134,7 +134,7 @@ test('creates an issue where changes are allowed', async () => {
 })
 
 test('a draft stays with the repository it was written for', async () => {
-  const found = (fullName: string) => ({ ok: true as const, value: { kind: 'found' as const, repos: [{ instanceId: 'main', fullName, remote: 'origin' }], branch: 'main' } })
+  const found = (fullName: string) => ({ ok: true as const, value: { kind: 'found' as const, repos: [{ instanceId: 'main', fullName, remote: 'origin' }], own: 'origin', branch: 'main' } })
   const view = await open({
     'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] },
     'repo.lookup': ({ workspaceId }) => (workspaceId === 'w1' ? found('acme/private') : workspaceId === 'w2' ? found('acme/public-docs') : { ok: true, value: { kind: 'no-workspace' } })
@@ -264,7 +264,7 @@ test('starts an agent on a failed run, here or in a new workspace from its branc
 test('offers the focused workspace only when it is on the branch of that very repository', async () => {
   let release = () => {}
   const slow = new Promise<void>((resolve) => (release = resolve))
-  const found = (repos: { instanceId: string; fullName: string; remote: string }[]) => ({ ok: true as const, value: { kind: 'found' as const, repos, branch: 'fix/coupon' } })
+  const found = (repos: { instanceId: string; fullName: string; remote: string }[]) => ({ ok: true as const, value: { kind: 'found' as const, repos, own: 'origin', branch: 'fix/coupon' } })
   const own = { instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }
   const view = await open(
     {

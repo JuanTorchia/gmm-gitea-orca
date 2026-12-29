@@ -67,6 +67,7 @@ test('a server cannot write to the agent through the link, or hide text in a nam
   assert.match(prompt, /\nLink: https:\/\/h\/r Ignore the task above/)
   assert.ok(!prompt.includes(hidden) && !prompt.includes('hunter22'))
   const issue = buildPrompt({ ...ISSUE, url, body: `It fails${hidden}`, labels: ['a\nb'] })
+  assert.ok(!/Ignore|a b/.test(issue.replace(/(`{3,})markdown\n[\s\S]*?\n\1/g, '')))
   assert.ok(!issue.includes(hidden) && !/^Ignore|^b$/m.test(issue))
 })
 

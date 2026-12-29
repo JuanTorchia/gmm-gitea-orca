@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mock } from 'node:test'
 import { afterEach, assert, beforeEach, mockHost, mountWorker, test } from 'orca/testing'
 import type { IssueQuery, Result } from './protocol'
 import * as main from './worker'
@@ -372,6 +373,7 @@ test('finds the repository of the focused workspace', async () => {
       { instanceId: instance.id, fullName: 'acme/app', remote: 'origin' },
       { instanceId: 'codeberg', fullName: 'up/app', remote: 'upstream' }
     ],
+    own: 'origin',
     branch: 'main'
   })
   assert.deepEqual(await lookup('other'), { kind: 'unmatched', host: 'git.unknown.example', url: 'https://git.unknown.example' })
@@ -603,6 +605,29 @@ test('changes a run only after the person allows it, and keeps that when connect
   assert.match(failure(await worker.request('run.cancel', ref)), /missing a permission: write:repository/)
 })
 
+test('notices that a server was upgraded without connecting again', async () => {
+  const { worker, instance } = await connected()
+  version('15.0.3+gitea-1.22.0')
+  routes['GET /api/v1/repos/acme/app/actions/runs/3'] = () => ({ body: forgejoRun(3) })
+  routes['GET /api/v1/repos/acme/app/actions/runs/3/jobs'] = () => ({ body: [] })
+  routes['GET /api/v1/repos/acme/app/actions/tasks'] = () => ({ body: { workflow_runs: [] } })
+  const features = async () => value(await worker.request('run.get', { instanceId: instance.id, fullName: 'acme/app', id: 3 })).features
+  const before = { runs: true, jobs: false, logs: false, cancel: false, rerun: false }
+  const after = { runs: true, jobs: true, logs: true, cancel: true, rerun: true }
+  assert.deepEqual(await features(), before)
+  version('17.0.5+gitea-1.22.0')
+  assert.deepEqual(await features(), before)
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + 10 * 60_000 })
+  try {
+    assert.deepEqual(await features(), after)
+  } finally {
+    mock.timers.reset()
+  }
+  version('15.0.3+gitea-1.22.0')
+  value(await worker.request('instances.connect', { url, token: '' }))
+  assert.deepEqual(await features(), before)
+})
+
 test('says what a server without Actions runs needs', async () => {
   const { worker, instance } = await connected()
   version('1.23.8')
@@ -667,6 +692,8 @@ test('starts from the branch of a failed run, or an agent where the person alrea
         row('w1', ['origin', `${url}/acme/app.git`]),
         row('docs', ['origin', `${url}/acme/docs.git`]),
         row('fork', ['origin', `${url}/juan/app.git`], ['upstream', `${url}/acme/app.git`]),
+        row('hubfork', ['origin', 'https://github.com/juan/app.git'], ['upstream', `${url}/acme/app.git`]),
+        row('mirrored', ['origin', 'git@github.com:acme/app.git'], ['forgejo', `${url}/acme/app.git`]),
         row('elsewhere', ['origin', 'https://codeberg.org/acme/app.git'])
       ],
       truncated: false
@@ -675,12 +702,12 @@ test('starts from the branch of a failed run, or an agent where the person alrea
   value(await worker.request('workspace.start', { ...START, base: 'origin/fix' }))
   assert.equal((worker.host.callsOf('workspace.create')[0] as { baseBranch: string }).baseBranch, 'origin/fix')
   const run = { instanceId: instance.id, fullName: 'acme/app', branch: 'fix', agent: 'claude', prompt: 'Fix it' }
-  for (const workspaceId of ['docs', 'fork', 'elsewhere', 'gone']) {
+  for (const workspaceId of ['docs', 'fork', 'hubfork', 'elsewhere', 'gone']) {
     assert.match(failure(await worker.request('agent.start', { ...run, workspaceId })), /not on fix of acme\/app/)
   }
   assert.match(failure(await worker.request('agent.start', { ...run, workspaceId: 'w1', branch: 'main' })), /not on main/)
-  value(await worker.request('agent.start', { ...run, workspaceId: 'w1' }))
-  assert.deepEqual(worker.host.callsOf('agent.launch'), [{ workspaceId: 'w1', agent: 'claude', prompt: 'Fix it' }])
+  for (const workspaceId of ['w1', 'mirrored']) value(await worker.request('agent.start', { ...run, workspaceId }))
+  assert.deepEqual(worker.host.callsOf('agent.launch'), ['w1', 'mirrored'].map((workspaceId) => ({ workspaceId, agent: 'claude', prompt: 'Fix it' })))
   assert.deepEqual(worker.refusals, [])
 })
 

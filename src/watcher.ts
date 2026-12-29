@@ -45,14 +45,15 @@ export function createWatcher(orca: OrcaWorkerApi, readRepo: (ref: RepoRef) => P
     })
   }
 
-  function noteTrouble(ref: RepoRef, problems: string[]): void {
+  function noteTrouble(ref: RepoRef, { runs, mirrors, problems }: Sight): void {
     const key = keyOf(ref)
     if (problems.length === 0) return void troubles.delete(key)
     const before = troubles.get(key)
     const message = problems.join(' ')
-    const count = (before?.count ?? 0) + 1
+    // While a part of it can be seen, it is looked at as often as the others.
+    const count = runs || mirrors ? 0 : (before?.count ?? 0) + 1
     // Half a turn early, so that a timer that is a little late does not skip one more.
-    troubles.set(key, { count, message, until: Date.now() + EVERY_MS * (Math.min(2 ** (count - 1), MAX_WAIT) - 0.5) })
+    troubles.set(key, { count, message, until: count === 0 ? 0 : Date.now() + EVERY_MS * (Math.min(2 ** (count - 1), MAX_WAIT) - 0.5) })
     if (message !== before?.message) orca.log(`Could not look at ${ref.fullName}: ${message}`)
   }
 
@@ -74,7 +75,7 @@ export function createWatcher(orca: OrcaWorkerApi, readRepo: (ref: RepoRef) => P
           after.push(watch)
           continue
         }
-        noteTrouble(watch, sight.problems)
+        noteTrouble(watch, sight)
         const { seen, notices, failing: lines } = look(watch.fullName, watch.seen, sight.runs, sight.mirrors)
         failing.set(keyOf(watch), lines)
         for (const notice of notices) await orca.host.call('notifications.show', notice).catch((error) => orca.log(`Could not notify: ${messageOf(error)}`))
@@ -120,6 +121,10 @@ export function createWatcher(orca: OrcaWorkerApi, readRepo: (ref: RepoRef) => P
       // Remembers how things are now, so that only what changes from here on is told.
       await lookAt([watch])
       return troubles.get(keyOf(ref))?.message ?? null
+    },
+    /** Connecting a server again can be what its repositories were waiting for. */
+    retry(instanceId: string): void {
+      for (const [key, trouble] of troubles) if (key.startsWith(`${instanceId}/`)) troubles.set(key, { ...trouble, count: 0, until: 0 })
     },
     forgetServer: (instanceId: string) => change((all) => all.filter((watch) => watch.instanceId !== instanceId))
   }

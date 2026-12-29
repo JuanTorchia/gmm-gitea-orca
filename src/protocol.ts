@@ -26,7 +26,8 @@ export type RepoRef = { instanceId: string; fullName: string }
 
 /** What the focused workspace's Git remotes point at. */
 export type RepoLookup =
-  | { kind: 'found'; repos: (RepoRef & { remote: string })[]; branch: string | null }
+  /** `own` is the remote the folder is a checkout of, or null when it is a fork of what was found. */
+  | { kind: 'found'; repos: (RepoRef & { remote: string })[]; own: string | null; branch: string | null }
   /** A remote exists, but no connected server has its host. `url` is a guess to prefill the form. */
   | { kind: 'unmatched'; host: string; url: string }
   | { kind: 'no-remote' }
