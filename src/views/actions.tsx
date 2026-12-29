@@ -1,6 +1,6 @@
 import { Box, Button, Callout, Checkbox, EmptyState, List, ListItem, read, RelativeTime, Row, set, shell, Skeleton, Stack, Text } from 'orca'
 import type { Run } from '../protocol'
-import { failedOnly, loadMoreRuns, openRun, reloadRuns, runListing, runners, thisBranchOnly } from '../runs'
+import { failedOnly, loadMoreRuns, mirrors, openRun, reloadRuns, runListing, runners, thisBranchOnly } from '../runs'
 import { focusedBranch } from '../state'
 import { RepoScreen } from './list'
 import { StatusBadge } from './status'
@@ -37,6 +37,29 @@ function Runners() {
         ? 'No runner is online, so new jobs will wait.'
         : `Runners: ${all.map((runner) => `${runner.name} (${runner.status})`).join(', ')}`}
     </Text>
+  )
+}
+
+function Mirrors() {
+  return read(mirrors).map((mirror, at) =>
+    mirror.error ? (
+      <Callout key={String(at)} tone="danger" title={`The mirror to ${mirror.target} is failing`}>
+        <Stack gap="xs">
+          <Text size="xs">{mirror.error}</Text>
+          {mirror.syncedAt ? (
+            <Text size="xs" muted>
+              Last try <RelativeTime at={mirror.syncedAt} muted />
+            </Text>
+          ) : null}
+        </Stack>
+      </Callout>
+    ) : (
+      <Text key={String(at)} size="xs" muted>
+        {`Mirror to ${mirror.target}: `}
+        {mirror.syncedAt ? 'synced ' : 'not synced yet'}
+        {mirror.syncedAt ? <RelativeTime at={mirror.syncedAt} muted /> : null}
+      </Text>
+    )
   )
 }
 
@@ -126,6 +149,7 @@ export function ActionsView() {
     <RepoScreen>
       <Filters branch={branch} />
       <Runners />
+      <Mirrors />
       <Runs branch={branch} />
     </RepoScreen>
   )

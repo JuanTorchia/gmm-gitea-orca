@@ -431,6 +431,26 @@ test('collects what failed in a run', async () => {
   assert.equal((await ask()).branch, null)
 })
 
+test('tells how the mirrors of a repository are doing', async () => {
+  const { worker, instance } = await connected()
+  const ask = async () => value(await worker.request('mirrors.list', { instanceId: instance.id, fullName: 'acme/app' }))
+  const failed = "fatal: Authentication failed for 'https://bot:hunter22@github.com/acme/app.git/'"
+  routes['GET /api/v1/repos/acme/app/push_mirrors'] = () => ({
+    body: [
+      { remote_address: 'https://bot:hunter22@github.com/acme/app.git', last_update: '2026-12-16T10:00:00Z', last_error: `push failed\n${failed}\n - ${failed}\n` },
+      { remote_address: 'git@github.com:acme/copy.git', last_update: '1970-01-01T00:00:00Z', last_error: '' }
+    ]
+  })
+  const mirrors = await ask()
+  assert.ok(!JSON.stringify(mirrors).includes('hunter22'))
+  assert.deepEqual(mirrors, [
+    { target: 'github.com/acme/app', syncedAt: Date.parse('2026-12-16T10:00:00Z'), error: "push failed\nfatal: Authentication failed for 'https://***@github.com/acme/app.git/'" },
+    { target: 'github.com/acme/copy', syncedAt: null, error: null }
+  ])
+  routes['GET /api/v1/repos/acme/app/push_mirrors'] = () => ({ status: 403, body: { message: 'user should be an owner or a collaborator with admin write of a repository' } })
+  assert.equal(await ask(), null)
+})
+
 test('changes a run only after the person allows it, and keeps that when connecting again', async () => {
   const { worker, instance } = await connected()
   const ref = { instanceId: instance.id, fullName: 'acme/app', id: 3 }

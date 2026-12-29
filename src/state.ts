@@ -16,7 +16,7 @@ import {
   type Result,
   type Scope
 } from './protocol'
-import { loadRunners, reloadRuns, runNotice } from './runs'
+import { loadSurroundings, reloadRuns, runNotice } from './runs'
 import { buildPrompt, workspaceName } from './start'
 
 export type Tab = 'repo' | 'mine' | 'actions'
@@ -160,7 +160,7 @@ export function showTab(next: Tab): void {
   if (next !== 'actions') return relist(() => set(tab, next))
   set(tab, next)
   void reloadRuns()
-  void loadRunners()
+  void loadSurroundings()
 }
 
 export function refresh(): void {

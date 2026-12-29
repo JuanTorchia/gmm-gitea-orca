@@ -30,6 +30,7 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 - **All my issues across repositories** — switch to the **My issues** tab to see issues **Assigned to me**, **Created by me**, or **Mentioning me** across every repository on a server.
 - **Issue details & quick actions** — render Markdown bodies, view labels, milestone, assignees, and comment count, open the issue in your browser, post comments, and close or reopen issues directly from the sidebar.
 - **Actions** — see the CI runs of the focused branch and its open pull request, or of the whole repository, with their jobs, the log of a failed one and the state of the runners. Run them again or cancel them once you allow changes for that server.
+- **Mirrors** — see when the server last pushed the repository to its mirrors, such as GitHub, and why a push failed.
 - **Fix a failed run with an agent** — start an agent with the failed jobs and the end of their logs, in the current workspace when it is on that branch, or in a new workspace from it. You read and edit the prompt first.
 - **Start workspace from an issue** — auto-matches the repository to your Orca Git project, generates a clean workspace name (e.g. `12-fix-login-timeout`), prepares an editable prompt with the issue title, body, link, labels, and milestone inside a safe Markdown fence, and launches your preferred agent (or opens a workspace without an agent). Started issues show a **Workspace started** badge and jump straight to **Open workspace**.
 
@@ -112,7 +113,7 @@ The panel asks the server for its version and shows only what that version can a
 | Cancel a run | 16 | 28 |
 | Run again, all of it or one job | 17 | 1.26 |
 
-`read:repository` is enough to read all of it. Runners are shown only to the owner of the repository. Running again and cancelling need `write:repository`, and stay off until you turn on **Allow changes from this panel** for that server under **Servers**.
+`read:repository` is enough to read all of it. Runners are shown only to the owner of the repository, and mirrors to its administrators. Running again and cancelling need `write:repository`, and stay off until you turn on **Allow changes from this panel** for that server under **Servers**.
 
 ---
 

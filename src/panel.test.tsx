@@ -220,6 +220,15 @@ test('starts an agent on a failed run, here or in a new workspace from its branc
   await done(view)
 })
 
+test('warns about a mirror that fails', async () => {
+  const view = await open({}, { tab: 'actions' })
+  assert.ok(view.find({ text: /^Mirror to github\.com\/acme\/storefront: synced/ }))
+  await done(view)
+  const failing = await open({ 'mirrors.list': { ok: true, value: [{ target: 'github.com/acme/storefront', syncedAt: 1, error: 'push failed' }] } }, { tab: 'actions' })
+  assert.ok(failing.summary().some((line) => /The mirror to github\.com\/acme\/storefront is failing/.test(line)))
+  await done(failing)
+})
+
 test('cancels a run that has not finished', async () => {
   const view = await open(
     { 'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] }, 'run.get': { ok: true, value: { ...JOBS, run: { ...JOBS.run, status: 'running' } } } },

@@ -1,6 +1,6 @@
 // The Actions part of the panel's state.
 import { atom, plugin, read, set, update } from 'orca'
-import { type JobList, type JobLog, type Pull, type RepoRef, type Result, type Run, runKey, type Runner } from './protocol'
+import { type JobList, type JobLog, type Mirror, type Pull, type RepoRef, type Result, type Run, runKey, type Runner } from './protocol'
 import { buildFixPrompt, fixName } from './start'
 import { ask, focusedBranch, openStart, repo, screen } from './state'
 
@@ -12,6 +12,7 @@ const EMPTY: RunListing = { runs: [], pull: null, nextPage: null, loading: true,
 
 export const runListing = atom<RunListing>(EMPTY)
 export const runners = atom<Runner[]>([])
+export const mirrors = atom<Mirror[]>([])
 export const thisBranchOnly = atom('runsThisBranch', true, { persist: 'plugin' })
 export const failedOnly = atom('runsFailed', false, { persist: 'plugin' })
 export const openedRun = atom<OpenedRun | null>(null)
@@ -60,13 +61,21 @@ export async function loadMoreRuns(): Promise<void> {
   await readPage(nextPage, runs)
 }
 
-/** A help beside the runs: without the permission to see runners, nothing is said about them. */
-export async function loadRunners(): Promise<void> {
+/** A help beside the runs: without the permission to see runners or mirrors, nothing is said about them. */
+export async function loadSurroundings(): Promise<void> {
   const ref = read(repo)
   set(runners, [])
+  set(mirrors, [])
   if (!ref) return
-  const answer = await ask(plugin.request('runners.list', { instanceId: ref.instanceId, fullName: ref.fullName }))
-  if (answer.ok && read(repo) === ref) set(runners, answer.value)
+  const { instanceId, fullName } = ref
+  await Promise.all([
+    ask(plugin.request('runners.list', { instanceId, fullName })).then((answer) => {
+      if (answer.ok && read(repo) === ref) set(runners, answer.value)
+    }),
+    ask(plugin.request('mirrors.list', { instanceId, fullName })).then((answer) => {
+      if (answer.ok && read(repo) === ref) set(mirrors, answer.value ?? [])
+    })
+  ])
 }
 
 export const isOpenedRun = ({ instanceId, run }: OpenedRun): boolean => {

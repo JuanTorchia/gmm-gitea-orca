@@ -130,6 +130,9 @@ export type FailureReport = {
 
 export type RunRef = RepoRef & { id: number }
 
+/** A copy of the repository that the server pushes elsewhere. `syncedAt` is its last try, which failed when there is an `error`. */
+export type Mirror = { target: string; syncedAt: number | null; error: string | null }
+
 export type Runner = { name: string; status: 'idle' | 'busy' | 'offline' }
 
 /** `remote` is the name the project's Git has for the repository, or null when it does not have it. */
@@ -178,6 +181,7 @@ declare module 'orca' {
     'run.rerun': { input: RunRef & { jobId: number | null }; output: Result<null> }
     'run.cancel': { input: RunRef; output: Result<null> }
     'runners.list': { input: RepoRef; output: Result<Runner[]> }
+    'mirrors.list': { input: RepoRef; output: Result<Mirror[] | null> }
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }
     'workspace.start': { input: StartInput; output: Result<WorkspaceLink> }

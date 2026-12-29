@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as actions from './actions'
 import * as gitea from './gitea'
+import { listMirrors } from './mirrors'
 import type { ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
 import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
 
@@ -292,6 +293,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
   orca.panels.handle('runners.list', ({ instanceId, fullName }) => settle(async () => actions.listRunners((await open(instanceId)).server, fullName)))
+  orca.panels.handle('mirrors.list', ({ instanceId, fullName }) => settle(async () => listMirrors((await open(instanceId)).server, fullName)))
   orca.panels.handle('projects.list', ({ instanceId, fullName }) => settle(() => projects(instanceId, fullName)))
   orca.panels.handle('links.list', () => settle(links))
   orca.panels.handle('workspace.start', (input) => settle(() => start(input)))
