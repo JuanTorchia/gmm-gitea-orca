@@ -1,16 +1,19 @@
-# GMM Gitea & Forgejo Issues — Orca Plugin
+# GMM Gitea & Forgejo — Orca Plugin
 
 [![CI](https://github.com/JuanTorchia/gmm-gitea-orca/actions/workflows/ci.yml/badge.svg)](https://github.com/JuanTorchia/gmm-gitea-orca/actions/workflows/ci.yml)
 [![Star on GitHub](https://img.shields.io/github/stars/JuanTorchia/gmm-gitea-orca?style=social&label=Star%20on%20GitHub)](https://github.com/JuanTorchia/gmm-gitea-orca)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Bring **Gitea**, **Forgejo**, and **Codeberg** issues into [Orca](https://orca.dev) as tasks: browse and filter issues in the right sidebar, read full Markdown details, comment or close/reopen issues, and start a new Orca worktree/workspace with an agent straight from any issue.
+Work with **Gitea**, **Forgejo**, and **Codeberg** from [Orca](https://orca.dev)'s right sidebar:
+
+- **Issues** — browse and filter them, read, comment, close or reopen, and start a workspace with an agent straight from one.
+- **Actions** — follow the CI runs of your branch, read the log of a failed job, and start an agent to fix it.
 
 Open source on [GitHub](https://github.com/JuanTorchia/gmm-gitea-orca). If it helps you, a star helps others find it.
 
 Built and maintained by [Juan Torchia](https://github.com/JuanTorchia) as part of [GMM Software Solutions](https://gmmhub.net/). Unofficial community plugin — not affiliated with Gitea, Forgejo, Codeberg, or Stably AI.
 
-![GMM Gitea & Forgejo Issues overview](assets/cover.png)
+![GMM Gitea & Forgejo overview](assets/cover.png)
 
 ---
 
@@ -48,7 +51,7 @@ Requires **Orca 1.4.259** or newer.
 ### From the Orca plugin catalog (once listed)
 
 1. Open **Settings → Plugins** in Orca (or browse the [Orca Plugin Directory](https://onorca.dev/plugins)).
-2. Search for **GMM Gitea & Forgejo Issues**, install, and review the requested capabilities.
+2. Search for **GMM Gitea & Forgejo**, install, and review the requested capabilities.
 
 Or from a terminal (on Linux, use `orca-ide` outside Orca-managed terminals):
 
@@ -77,14 +80,14 @@ orca plugin install https://github.com/JuanTorchia/gmm-gitea-orca
 
 ## Quick start
 
-1. Open the **Gitea Issues** panel in Orca's right sidebar.
+1. Open the **Gitea & Forgejo** panel in Orca's right sidebar.
 2. Click the gear icon (**Servers**) to connect a Gitea or Forgejo server (or click **Add a token** next to `codeberg.org`).
 3. Create a personal access token at `<your-server>/user/settings/applications` (the panel links directly to it once you type your server URL) with these scopes:
    - `read:user` — verify your login for **Assigned to me** and **My issues**
    - `read:repository` — read repositories and discover custom SSH clone hosts
    - `read:issue` (or `write:issue` to create, comment and close/reopen issues)
    - `read:organization` *(optional)* — include organization-level labels in the label filter
-4. Focus any workspace whose Git remote points to a connected server (or Codeberg) to browse its issues, or open **My issues** to see tasks across all repositories.
+4. Focus any workspace whose Git remote points to a connected server (or Codeberg) and use **Issues** and **Actions** for that repository, or open **My issues** to see tasks across all repositories.
 5. Select an issue, review its description, and click **Start workspace** to create a worktree and launch an agent with the issue prompt.
 
 > **WSL hosts and paired servers**: Orca does not list their projects to plugins, so **Start workspace** cannot offer them. Create those workspaces from Orca's sidebar.

@@ -14,14 +14,14 @@ function Lists() {
   return (
     <Box gap="sm">
       <Box direction="row" align="center" justify="between">
-        <Heading level={2}>Gitea issues</Heading>
+        <Heading level={2}>Gitea & Forgejo</Heading>
         <Box direction="row" gap="xs">
           <IconButton icon="refresh" label="Refresh" size="sm" variant="ghost" onPress={refresh} />
           <IconButton icon="settings" label="Servers" size="sm" variant="ghost" onPress={() => showServers()} />
         </Box>
       </Box>
       <Tabs label="View" value={read(tab)} onChange={(value) => showTab(value as TabName)}>
-        <Tab value="repo" label="This repository">
+        <Tab value="repo" label="Issues">
           <RepoView />
         </Tab>
         <Tab value="mine" label="My issues">
@@ -36,7 +36,7 @@ function Lists() {
 }
 
 export default function Panel() {
-  if (!read(instances) && !read(lookupError)) return <Skeleton lines={5} label="Loading issues" />
+  if (!read(instances) && !read(lookupError)) return <Skeleton lines={5} label="Loading" />
   switch (read(screen)) {
     case 'issue':
       return <IssueView />

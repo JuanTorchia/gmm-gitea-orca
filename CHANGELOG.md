@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **GMM Gitea & Forgejo Issues** are documented in this file.
+All notable changes to **GMM Gitea & Forgejo** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The state of the repository's push mirrors, with the error of one that fails.
 - **New issue**, on servers where you allow changes.
 - **Notify me about this repository**, off by default: a notification when CI or a mirror starts failing and when it works again, and the count in the status bar. It needs the new `notifications:show` capability.
+
+### Changed
+
+- The plugin is now called **GMM Gitea & Forgejo**, since it does more than issues. Its panel is **Gitea & Forgejo**, with **Issues**, **My issues** and **Actions**. The identifier is the same, so saved servers and tokens stay.
 
 ### Fixed
 
