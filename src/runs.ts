@@ -13,6 +13,8 @@ const EMPTY: RunListing = { runs: [], pull: null, nextPage: null, loading: true,
 export const runListing = atom<RunListing>(EMPTY)
 export const runners = atom<Runner[]>([])
 export const mirrors = atom<Mirror[]>([])
+export const watches = atom<RepoRef[]>([])
+export const watchError = atom<string | null>(null)
 export const thisBranchOnly = atom('runsThisBranch', true, { persist: 'plugin' })
 export const failedOnly = atom('runsFailed', false, { persist: 'plugin' })
 export const openedRun = atom<OpenedRun | null>(null)
@@ -164,3 +166,9 @@ export const rerun = (jobId: number | null): Promise<void> =>
   changeRun((target) => plugin.request('run.rerun', { ...refOf(target), jobId }), 'Running again. Refresh to follow it.')
 
 export const cancelRun = (): Promise<void> => changeRun((target) => plugin.request('run.cancel', refOf(target)), 'Cancelled.')
+
+export async function setWatch(ref: RepoRef, on: boolean): Promise<void> {
+  set(watchError, null)
+  const answer = await ask(plugin.request('watch.set', { instanceId: ref.instanceId, fullName: ref.fullName, on }))
+  if (!answer.ok) set(watchError, answer.error)
+}

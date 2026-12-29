@@ -6,6 +6,7 @@ import * as gitea from './gitea'
 import { listMirrors } from './mirrors'
 import type { ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
 import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
+import { createWatcher } from './watcher'
 
 const INSTANCES = 'instances'
 const LINKS = 'links'
@@ -122,6 +123,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function disconnect(id: string): Promise<null> {
     await orca.secrets.delete(tokenKey(id))
     await orca.secrets.delete(headersKey(id))
+    await watcher.forgetServer(id)
     await saveInstances((await saved()).filter((instance) => instance.id !== id))
     return null
   }
@@ -228,6 +230,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     return null
   }
 
+  const watcher = createWatcher(orca, async ({ instanceId, fullName }) => {
+    const { server, version } = await openActions(instanceId)
+    const [{ runs }, mirrors] = await Promise.all([
+      actions.listRuns(server, version, { instanceId, fullName, branch: null, failed: false, page: 1 }),
+      listMirrors(server, fullName)
+    ])
+    return { runs, mirrors }
+  })
+
+  orca.panels.handle('watch.list', () => settle(watcher.list))
+  orca.panels.handle('watch.set', ({ instanceId, fullName, on }) => settle(() => watcher.set({ instanceId, fullName }, on)))
   orca.panels.handle('instances.list', () => settle(instances))
   orca.panels.handle('instances.connect', (input) => settle(() => connect(input)))
   orca.panels.handle('instances.disconnect', ({ id }) => settle(() => disconnect(id)))
@@ -309,4 +322,5 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
   orca.panels.handle('workspace.open', ({ key }) => settle(() => openWorkspace(key)))
+  watcher.start()
 }

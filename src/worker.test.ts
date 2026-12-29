@@ -462,6 +462,36 @@ test('tells how the mirrors of a repository are doing', async () => {
   assert.equal(await ask(), null)
 })
 
+test('watches a repository, also after Orca starts again, until its server is removed', async () => {
+  const { worker, instance } = await connected()
+  version('15.0.3+gitea-1.22.0')
+  let status = 'success'
+  let id = 1
+  routes['GET /api/v1/repos/acme/app/actions/runs'] = () => ({ body: { workflow_runs: [forgejoRun(id, { status, prettyref: 'main' })], total_count: 1 } })
+  const ref = { instanceId: instance.id, fullName: 'acme/app' }
+  const bar = (host: typeof worker.host) => host.callsOf('statusBar.update').at(-1) as { visible: boolean; text: string }
+  value(await worker.request('watch.set', { ...ref, on: true }))
+  assert.deepEqual(value(await worker.request('watch.list')), [ref])
+  assert.equal(bar(worker.host).visible, true)
+  assert.deepEqual(worker.host.callsOf('notifications.show'), [])
+
+  status = 'failure'
+  id = 2
+  const { storage, secrets } = worker.host.data()
+  await worker.deactivate()
+  const host = mockHost({ results: { 'secrets.protection': { status: 'os-keyring' } }, storage: storage as never, secrets: secrets as never })
+  const restarted = await mountWorker(main, { host })
+  // Answered in turn, so after the look that Orca's start sets off.
+  value(await restarted.request('watch.set', { instanceId: instance.id, fullName: 'acme/other', on: false }))
+  assert.deepEqual(host.callsOf('notifications.show'), [{ title: 'CI failed in acme/app', body: 'ci.yml on main' }])
+  assert.equal(bar(host).text, 'CI: 1 failing')
+  assert.ok(!JSON.stringify(host.data().storage).includes(TOKEN))
+
+  value(await restarted.request('instances.disconnect', { id: instance.id }))
+  assert.deepEqual(value(await restarted.request('watch.list')), [])
+  assert.equal(bar(host).visible, false)
+})
+
 test('changes a run only after the person allows it, and keeps that when connecting again', async () => {
   const { worker, instance } = await connected()
   const ref = { instanceId: instance.id, fullName: 'acme/app', id: 3 }

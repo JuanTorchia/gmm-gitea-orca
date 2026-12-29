@@ -182,6 +182,8 @@ declare module 'orca' {
     'run.rerun': { input: RunRef & { jobId: number | null }; output: Result<null> }
     'run.cancel': { input: RunRef; output: Result<null> }
     'runners.list': { input: RepoRef; output: Result<Runner[]> }
+    'watch.list': { output: Result<RepoRef[]> }
+    'watch.set': { input: RepoRef & { on: boolean }; output: Result<null> }
     'mirrors.list': { input: RepoRef; output: Result<Mirror[] | null> }
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }
@@ -192,5 +194,6 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'instances.changed': Instance[]
     'links.changed': Links
+    'watches.changed': RepoRef[]
   }
 }

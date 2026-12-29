@@ -44,6 +44,9 @@
         "entry": "src/panel.tsx",
         "ui": "components"
       }
+    ],
+    "statusBarItems": [
+      { "id": "ci", "text": "CI", "icon": "activity", "tooltip": "CI of the repositories you watch" }
     ]
   },
   "capabilities": [
@@ -52,6 +55,7 @@
     { "kind": "workspace:read" },
     { "kind": "workspace:write" },
     { "kind": "workspace:create" },
-    { "kind": "agent:launch" }
+    { "kind": "agent:launch" },
+    { "kind": "notifications:show" }
   ]
 }

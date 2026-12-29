@@ -1,7 +1,7 @@
-import { Box, Button, Callout, Checkbox, EmptyState, List, ListItem, read, RelativeTime, Row, set, shell, Skeleton, Stack, Text } from 'orca'
+import { Box, Button, Callout, Checkbox, EmptyState, List, ListItem, read, RelativeTime, Row, Separator, set, shell, Skeleton, Stack, Text } from 'orca'
 import type { Run } from '../protocol'
-import { failedOnly, loadMoreRuns, mirrors, openRun, reloadRuns, runListing, runners, thisBranchOnly } from '../runs'
-import { focusedBranch } from '../state'
+import { failedOnly, loadMoreRuns, mirrors, openRun, reloadRuns, runListing, runners, setWatch, thisBranchOnly, watchError, watches } from '../runs'
+import { focusedBranch, repo } from '../state'
 import { RepoScreen } from './list'
 import { StatusBadge } from './status'
 
@@ -60,6 +60,23 @@ function Mirrors() {
         {mirror.syncedAt ? <RelativeTime at={mirror.syncedAt} muted /> : null}
       </Text>
     )
+  )
+}
+
+function Watch() {
+  const ref = read(repo)
+  const error = read(watchError)
+  if (!ref) return null
+  return (
+    <Stack gap="xs">
+      <Checkbox
+        label="Notify me about this repository"
+        description="When CI or a mirror fails, and when it works again. Checked every minute while Orca is open."
+        checked={read(watches).some((watch) => watch.instanceId === ref.instanceId && watch.fullName === ref.fullName)}
+        onChange={(on) => void setWatch(ref, on)}
+      />
+      {error ? <Text size="xs" tone="danger">{error}</Text> : null}
+    </Stack>
   )
 }
 
@@ -151,6 +168,8 @@ export function ActionsView() {
       <Runners />
       <Mirrors />
       <Runs branch={branch} />
+      <Separator />
+      <Watch />
     </RepoScreen>
   )
 }

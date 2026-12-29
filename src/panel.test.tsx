@@ -244,6 +244,17 @@ test('warns about a mirror that fails', async () => {
   await done(failing)
 })
 
+test('watches the repository when asked to', async () => {
+  const view = await open({}, { tab: 'actions' })
+  const box = () => view.valueOf({ label: 'Notify me about this repository' })
+  assert.equal(box(), false)
+  await view.toggle({ label: 'Notify me about this repository' })
+  assert.deepEqual(asked(view, 'watch.set'), [{ instanceId: 'main', fullName: 'acme/storefront', on: true }])
+  await view.post('watches.changed', [{ instanceId: 'main', fullName: 'acme/storefront' }])
+  assert.equal(box(), true)
+  await done(view)
+})
+
 test('cancels a run that has not finished', async () => {
   const view = await open(
     { 'instances.list': { ok: true, value: [{ ...INSTANCE, allowChanges: true }] }, 'run.get': { ok: true, value: { ...JOBS, run: { ...JOBS.run, status: 'running' } } } },

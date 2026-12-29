@@ -106,6 +106,8 @@ export const requests = (): MockRequests => ({
   'run.cancel': { ok: true, value: null },
   'instances.allowChanges': { ok: true, value: null },
   'runners.list': { ok: true, value: [{ name: 'builder', status: 'idle' }] },
+  'watch.list': { ok: true, value: [] },
+  'watch.set': { ok: true, value: null },
   'mirrors.list': { ok: true, value: [{ target: 'github.com/acme/storefront', syncedAt: Date.parse('2026-12-16T09:05:00Z'), error: null }] },
   'projects.list': { ok: true, value: [{ id: 'p1', name: 'storefront', hostId: 'local', remote: 'origin' }] },
   'links.list': { ok: true, value: {} },

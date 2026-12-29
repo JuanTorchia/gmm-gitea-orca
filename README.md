@@ -31,6 +31,7 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 - **Issue details & quick actions** — render Markdown bodies, view labels, milestone, assignees, and comment count, open the issue in your browser, create issues once you allow changes for that server, post comments, and close or reopen issues directly from the sidebar.
 - **Actions** — see the CI runs of the focused branch and its open pull request, or of the whole repository, with their jobs, the log of a failed one and the state of the runners. Run them again or cancel them once you allow changes for that server.
 - **Mirrors** — see when the server last pushed the repository to its mirrors, such as GitHub, and why a push failed.
+- **Notifications** *(opt-in, per repository)* — get told when CI or a mirror starts failing and when it works again, with the count of what fails in Orca's status bar.
 - **Fix a failed run with an agent** — start an agent with the failed jobs and the end of their logs, in the current workspace when it is on that branch, or in a new workspace from it. You read and edit the prompt first.
 - **Start workspace from an issue** — auto-matches the repository to your Orca Git project, generates a clean workspace name (e.g. `12-fix-login-timeout`), prepares an editable prompt with the issue title, body, link, labels, and milestone inside a safe Markdown fence, and launches your preferred agent (or opens a workspace without an agent). Started issues show a **Workspace started** badge and jump straight to **Open workspace**.
 
@@ -128,12 +129,15 @@ This plugin runs with the `trusted-worker` execution profile so its Node.js work
 
 | Capability | Why it is requested |
 | --- | --- |
-| `storage:own` | Save connected server metadata (URLs, usernames, SSH hosts and access header names — never tokens or header values) and links from issues and runs to their workspaces |
+| `storage:own` | Save connected server metadata (URLs, usernames, SSH hosts and access header names — never tokens or header values) links from issues and runs to their workspaces, and the repositories you watch with their last results |
 | `secrets:own` | Store and read personal access tokens and access headers in Orca's encrypted secret store |
 | `workspace:read` | Detect the focused workspace's Git remotes and match Orca Git projects |
 | `workspace:write` | Open an already-started workspace from an issue or run |
 | `workspace:create` | Create a new worktree/workspace from an issue or run |
 | `agent:launch` | Start your chosen coding agent with the prompt you reviewed, in a new workspace or the current one |
+| `notifications:show` | Tell you when CI or a mirror of a repository you chose to watch starts failing or works again |
+
+The status bar item makes Orca keep the plugin's worker running while the plugin is enabled, instead of stopping it when idle. It asks the servers of the repositories you watch once a minute, and nothing when you watch none.
 
 ---
 

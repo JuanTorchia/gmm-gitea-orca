@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Fix with an agent** on a failed run: starts an agent with the failed jobs and their logs, in the current workspace or in a new one from the run's branch.
 - The state of the repository's push mirrors, with the error of one that fails.
 - **New issue**, on servers where you allow changes.
+- **Notify me about this repository**, off by default: a notification when CI or a mirror starts failing and when it works again, and the count in the status bar. It needs the new `notifications:show` capability.
 
 ### Fixed
 

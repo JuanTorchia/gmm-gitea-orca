@@ -16,7 +16,7 @@ import {
   type Result,
   type Scope
 } from './protocol'
-import { loadSurroundings, reloadRuns, runNotice } from './runs'
+import { loadSurroundings, reloadRuns, runNotice, watches } from './runs'
 import { buildPrompt, workspaceName } from './start'
 
 export type Tab = 'repo' | 'mine' | 'actions'
@@ -418,6 +418,7 @@ export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(
     plugin.on('instances.changed', useInstances),
     plugin.on('links.changed', (all) => set(links, all)),
+    plugin.on('watches.changed', (all) => set(watches, all)),
     on('workspace.changed', ({ context }) => {
       // Also sent when terminals open or close, which changes nothing here.
       const next = context?.workspaceId ?? null
@@ -430,5 +431,6 @@ export function setup(ctx: PanelContext): void {
     if (answer.ok) useInstances(answer.value)
     else set(lookupError, answer.error)
   })
+  void ask(plugin.request('watch.list')).then((answer) => answer.ok && set(watches, answer.value))
   void ask(plugin.request('links.list')).then((answer) => answer.ok && set(links, answer.value))
 }
