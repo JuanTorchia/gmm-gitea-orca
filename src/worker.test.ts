@@ -299,12 +299,104 @@ test('finds the repository of the focused workspace', async () => {
     repos: [
       { instanceId: instance.id, fullName: 'acme/app', remote: 'origin' },
       { instanceId: 'codeberg', fullName: 'up/app', remote: 'upstream' }
-    ]
+    ],
+    branch: 'main'
   })
   assert.deepEqual(await lookup('other'), { kind: 'unmatched', host: 'git.unknown.example', url: 'https://git.unknown.example' })
   assert.deepEqual(await lookup('bare'), { kind: 'no-remote' })
   assert.deepEqual(await lookup('ssh'), { kind: 'remote-host' })
   assert.deepEqual(await lookup(null), { kind: 'no-workspace' })
+})
+
+const forgejoRun = (id: number, over: object = {}) => ({
+  id,
+  index_in_repo: id,
+  title: `Run ${id}`,
+  workflow_id: 'ci.yml',
+  prettyref: 'fix',
+  commit_sha: 'abc',
+  event: 'push',
+  status: 'success',
+  html_url: `${url}/acme/app/actions/runs/${id}`,
+  created: '2026-12-16T10:00:00Z',
+  started: '1970-01-01T00:00:00Z',
+  stopped: '1970-01-01T00:00:00Z',
+  ...over
+})
+const version = (text: string) => (routes['GET /api/v1/version'] = () => ({ body: { version: text } }))
+const runQuery = (instanceId: string, over: object = {}) => ({ instanceId, fullName: 'acme/app', branch: null, failed: false, page: 1, ...over })
+
+test("lists a branch's runs together with those of its pull request", async () => {
+  const { worker, instance } = await connected()
+  version('15.0.3+gitea-1.22.0')
+  routes['GET /api/v1/repos/acme/app/pulls'] = () => ({
+    body: [
+      { number: 8, title: 'From a fork', html_url: `${url}/p/8`, head: { ref: 'fix', sha: 'x', repo: { full_name: 'other/app' } } },
+      { number: 7, title: 'Fix', html_url: `${url}/p/7`, head: { ref: 'fix', sha: 'abc', repo: { full_name: 'Acme/App' } } }
+    ]
+  })
+  routes['GET /api/v1/repos/acme/app/actions/runs'] = ({ url: at }) => {
+    const rows = at.searchParams.get('ref') === 'refs/pull/7/head' ? [forgejoRun(5, { prettyref: '#7', status: 'failure' })] : [forgejoRun(6), forgejoRun(4, { status: 'blocked' })]
+    return { body: { workflow_runs: rows, total_count: at.searchParams.get('ref') === 'refs/heads/fix' ? 21 : 1 } }
+  }
+  const page = value(await worker.request('runs.list', runQuery(instance.id, { branch: 'fix' })))
+  assert.deepEqual(page.runs.map((run) => [run.id, run.status, run.branch, run.pull]), [[6, 'success', 'fix', null], [5, 'failure', null, 7], [4, 'waiting', 'fix', null]])
+  assert.deepEqual(page.pull, { number: 7, title: 'Fix', url: `${url}/p/7` })
+  assert.equal(page.nextPage, 2)
+  assert.equal(page.runs[0].stoppedAt, null)
+  assert.equal(page.runs[0].startedAt, Date.parse('2026-12-16T10:00:00Z'))
+})
+
+test('reads the runs and jobs of a Gitea server', async () => {
+  const { worker, instance } = await connected()
+  version('1.27.2')
+  const raw = { run_number: 9, display_title: 'Fix', event: 'pull_request', head_branch: '', head_sha: 'abc', html_url: url, started_at: '', completed_at: '' }
+  routes['GET /api/v1/repos/acme/app/actions/runs'] = ({ url: at }) => {
+    assert.equal(at.searchParams.get('status'), 'failure')
+    return { body: { workflow_runs: [{ ...raw, id: 3, path: 'ci.yml@refs/pull/7/head', status: 'completed', conclusion: 'failure' }], total_count: 1 } }
+  }
+  const [run] = value(await worker.request('runs.list', runQuery(instance.id, { failed: true }))).runs
+  assert.deepEqual([run.number, run.workflow, run.branch, run.pull, run.status], [9, 'ci.yml', null, 7, 'failure'])
+  routes['GET /api/v1/repos/acme/app/actions/runs/3/jobs'] = () => ({
+    body: { jobs: [{ id: 1, name: 'test', status: 'completed', conclusion: 'failure', steps: [{ number: 0, name: 'Unit', status: 'completed', conclusion: 'failure' }] }], total_count: 1 }
+  })
+  const list = value(await worker.request('run.jobs', { instanceId: instance.id, fullName: 'acme/app', id: 3, number: 9 }))
+  assert.deepEqual(list.jobs, [{ id: 1, name: 'test', status: 'failure', steps: [{ number: 0, name: 'Unit', status: 'failure' }] }])
+  assert.equal(list.partial, false)
+})
+
+test('finds the jobs of a run among the tasks when the server has no jobs', async () => {
+  const { worker, instance } = await connected()
+  version('15.0.3+gitea-1.22.0')
+  routes['GET /api/v1/repos/acme/app/actions/tasks'] = () => ({
+    body: {
+      workflow_runs: [
+        { id: 9, name: 'test', run_number: 2, status: 'success' },
+        { id: 8, name: 'build', run_number: 3, status: 'success' },
+        { id: 7, name: 'test', run_number: 2, status: 'failure' },
+        { id: 6, name: 'build', run_number: 2, status: 'success' }
+      ]
+    }
+  })
+  const list = value(await worker.request('run.jobs', { instanceId: instance.id, fullName: 'acme/app', id: 52, number: 2 }))
+  assert.deepEqual(list.jobs.map((job) => [job.name, job.status]), [['build', 'success'], ['test', 'success']])
+  assert.deepEqual([list.partial, list.server], [true, 'Forgejo 15.0.3'])
+})
+
+test('says what a server without Actions runs needs', async () => {
+  const { worker, instance } = await connected()
+  version('1.23.8')
+  assert.match(failure(await worker.request('runs.list', runQuery(instance.id))), /Gitea 1\.23\.8 does not list Actions runs/)
+})
+
+test('explains Actions turned off, and hides runners the token may not see', async () => {
+  const { worker, instance } = await connected()
+  version('17.0.5+gitea-1.22.0')
+  assert.match(failure(await worker.request('runs.list', runQuery(instance.id))), /has no Actions/)
+  const ref = { instanceId: instance.id, fullName: 'acme/app' }
+  assert.deepEqual(value(await worker.request('runners.list', ref)), [])
+  routes['GET /api/v1/repos/acme/app/actions/runners'] = () => ({ body: [{ name: 'a', status: 'active' }, { name: 'b', status: 'offline' }] })
+  assert.deepEqual(value(await worker.request('runners.list', ref)), [{ name: 'a', status: 'busy' }, { name: 'b', status: 'offline' }])
 })
 
 test('puts the projects that have the repository first', async () => {

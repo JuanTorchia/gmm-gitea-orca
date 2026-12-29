@@ -1,4 +1,4 @@
-import { Badge, Box, Button, Callout, Checkbox, EmptyState, IconButton, Input, List, ListItem, read, RelativeTime, Row, Select, set, Skeleton, Stack, Text } from 'orca'
+import { Badge, Box, Button, Callout, Checkbox, EmptyState, IconButton, Input, List, ListItem, type OrcaNode, read, RelativeTime, Row, Select, set, Skeleton, Stack, Text } from 'orca'
 import { type Issue, issueKey, type RepoLookup, type Scope } from '../protocol'
 import { isOtherForge } from '../remote'
 import {
@@ -267,7 +267,8 @@ function NoRepo({ found }: { found: Exclude<RepoLookup, { kind: 'found' }> }) {
   }
 }
 
-export function RepoView() {
+/** The focused workspace's repository, or why there is none. */
+export function RepoScreen({ children }: { children: OrcaNode }) {
   const failure = read(lookupError)
   if (failure) {
     return (
@@ -281,7 +282,6 @@ export function RepoView() {
   if (found.kind !== 'found') return <NoRepo found={found} />
   const ref = read(repo)
   const index = found.repos.findIndex((entry) => entry.instanceId === ref?.instanceId && entry.fullName === ref.fullName)
-  const instance = ref ? instanceById(ref.instanceId) : undefined
   return (
     <Stack gap="sm">
       {found.repos.length > 1 ? (
@@ -296,8 +296,18 @@ export function RepoView() {
           onChange={(value) => chooseRepo(found.repos[Number(value)])}
         />
       ) : (
-        <Text size="xs" muted>{`${ref?.fullName ?? ''} · ${instance?.label ?? ''}`}</Text>
+        <Text size="xs" muted>{`${ref?.fullName ?? ''} · ${ref ? (instanceById(ref.instanceId)?.label ?? '') : ''}`}</Text>
       )}
+      {children}
+    </Stack>
+  )
+}
+
+export function RepoView() {
+  const ref = read(repo)
+  const instance = ref ? instanceById(ref.instanceId) : undefined
+  return (
+    <RepoScreen>
       <SearchRow filters />
       <Box direction="row" align="center" gap="sm" wrap>
         <StateButtons />
@@ -315,7 +325,7 @@ export function RepoView() {
       {read(filtersOpen) ? <Filters /> : null}
       <ActiveFilters />
       <Issues showRepo={false} />
-    </Stack>
+    </RepoScreen>
   )
 }
 

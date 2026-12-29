@@ -24,7 +24,7 @@ export type RepoRef = { instanceId: string; fullName: string }
 
 /** What the focused workspace's Git remotes point at. */
 export type RepoLookup =
-  | { kind: 'found'; repos: (RepoRef & { remote: string })[] }
+  | { kind: 'found'; repos: (RepoRef & { remote: string })[]; branch: string | null }
   /** A remote exists, but no connected server has its host. `url` is a guess to prefill the form. */
   | { kind: 'unmatched'; host: string; url: string }
   | { kind: 'no-remote' }
@@ -73,6 +73,49 @@ export type IssuePage = {
 
 export type Facets = { labels: string[]; milestones: string[] }
 
+export type RunStatus = 'success' | 'failure' | 'cancelled' | 'skipped' | 'waiting' | 'running' | 'unknown'
+
+export type Run = {
+  id: number
+  /** The number the server's pages show, counted per repository. */
+  number: number
+  title: string
+  /** The workflow's file name. */
+  workflow: string
+  /** Null for a pull request's run. */
+  branch: string | null
+  pull: number | null
+  event: string
+  sha: string
+  status: RunStatus
+  url: string
+  startedAt: number | null
+  stoppedAt: number | null
+}
+
+/** A repository's runs, or with `branch` those of that branch and of its open pull request. */
+export type RunQuery = RepoRef & { branch: string | null; failed: boolean; page: number }
+
+export type Pull = { number: number; title: string; url: string }
+export type RunPage = { runs: Run[]; nextPage: number | null; pull: Pull | null }
+
+export type Step = { number: number; name: string; status: RunStatus }
+export type Job = { id: number; name: string; status: RunStatus; steps: Step[] }
+
+/** What the server's version can answer about Actions. */
+export type ActionsFeatures = { runs: boolean; jobs: boolean }
+
+export type JobList = {
+  jobs: Job[]
+  /** Jobs that never started are missing: this server only lists the ones a runner took. */
+  partial: boolean
+  /** Name and version, for messages about what it lacks. */
+  server: string
+  features: ActionsFeatures
+}
+
+export type Runner = { name: string; status: 'idle' | 'busy' | 'offline' }
+
 export type ProjectOption = { id: string; name: string; hostId: string | null; matches: boolean }
 
 /** A workspace this plugin started, by `issueKey`. */
@@ -105,6 +148,9 @@ declare module 'orca' {
     'issue.get': { input: IssueRef; output: Result<IssueDetail> }
     'issue.comment': { input: IssueRef & { body: string }; output: Result<null> }
     'issue.setState': { input: IssueRef & { state: IssueState }; output: Result<IssueDetail> }
+    'runs.list': { input: RunQuery; output: Result<RunPage> }
+    'run.jobs': { input: RepoRef & { id: number; number: number }; output: Result<JobList> }
+    'runners.list': { input: RepoRef; output: Result<Runner[]> }
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }
     'workspace.start': { input: StartInput; output: Result<WorkspaceLink> }

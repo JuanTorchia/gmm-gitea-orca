@@ -1,9 +1,11 @@
 import { Box, Heading, IconButton, read, Skeleton, Tab, Tabs } from 'orca'
+import { ActionsView } from './views/actions'
 import { IssueView } from './views/issue'
 import { MineView, RepoView } from './views/list'
+import { RunView } from './views/run'
 import { ServersView } from './views/servers'
 import { StartView } from './views/start'
-import { instances, lookupError, refresh, screen, showServers, showTab, tab } from './state'
+import { instances, lookupError, refresh, screen, showServers, showTab, type Tab as TabName, tab } from './state'
 
 export { setup } from './state'
 
@@ -17,12 +19,15 @@ function Lists() {
           <IconButton icon="settings" label="Servers" size="sm" variant="ghost" onPress={() => showServers()} />
         </Box>
       </Box>
-      <Tabs label="Issues" value={read(tab)} onChange={(value) => showTab(value === 'mine' ? 'mine' : 'repo')}>
+      <Tabs label="View" value={read(tab)} onChange={(value) => showTab(value as TabName)}>
         <Tab value="repo" label="This repository">
           <RepoView />
         </Tab>
         <Tab value="mine" label="My issues">
           <MineView />
+        </Tab>
+        <Tab value="actions" label="Actions">
+          <ActionsView />
         </Tab>
       </Tabs>
     </Box>
@@ -34,6 +39,8 @@ export default function Panel() {
   switch (read(screen)) {
     case 'issue':
       return <IssueView />
+    case 'run':
+      return <RunView />
     case 'start':
       return <StartView />
     case 'servers':

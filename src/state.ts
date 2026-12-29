@@ -16,10 +16,11 @@ import {
   type Result,
   type Scope
 } from './protocol'
+import { loadRunners, reloadRuns } from './runs'
 import { buildPrompt, workspaceName } from './start'
 
-export type Tab = 'repo' | 'mine'
-export type Screen = 'list' | 'issue' | 'start' | 'servers'
+export type Tab = 'repo' | 'mine' | 'actions'
+export type Screen = 'list' | 'issue' | 'run' | 'start' | 'servers'
 export type Listing = { issues: Issue[]; total: number | null; nextPage: number | null; loading: boolean; error: string | null }
 export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | null; error: string | null }
 export type StartForm = {
@@ -73,7 +74,7 @@ export const connectError = atom<string | null>(null)
 export const confirmingDisconnect = atom<string | null>(null)
 
 /** The worker answers failures as values; a rejection here means that Orca could not run the request. */
-async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
+export async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
   try {
     return await request
   } catch (error) {
@@ -145,12 +146,17 @@ function relist(change: () => void): void {
   void reload()
 }
 
-export const showTab = (next: Tab): void => relist(() => set(tab, next))
+export function showTab(next: Tab): void {
+  if (next !== 'actions') return relist(() => set(tab, next))
+  set(tab, next)
+  void reloadRuns()
+  void loadRunners()
+}
 
 export function refresh(): void {
   // Also finds a remote added since the workspace was focused.
-  if (read(tab) === 'repo') void lookUpRepo()
-  else void reload()
+  if (read(tab) === 'mine') void reload()
+  else void lookUpRepo()
 }
 
 async function loadFacets(ref: RepoRef): Promise<void> {
@@ -168,6 +174,7 @@ export function chooseRepo(ref: RepoRef | null): void {
   }
   if (read(tab) === 'repo') relist(change)
   else change()
+  if (read(tab) === 'actions') showTab('actions')
   if (ref) void loadFacets(ref)
 }
 
@@ -186,6 +193,7 @@ async function lookUpRepo(): Promise<void> {
   const same = found.some((ref) => ref.instanceId === current?.instanceId && ref.fullName === current.fullName)
   if (!same) chooseRepo(found[0] ?? null)
   else if (read(tab) === 'repo') void reload()
+  else if (read(tab) === 'actions') showTab('actions')
 }
 
 export function toggleLabel(name: string): void {
@@ -206,6 +214,12 @@ export const keyOf = ({ instanceId, issue }: Pick<Opened, 'instanceId' | 'issue'
 const isOpened = (target: Opened): boolean => {
   const current = read(opened)
   return current !== null && keyOf(current) === keyOf(target)
+}
+
+/** The focused workspace's branch, or null on a detached commit. */
+export function focusedBranch(): string | null {
+  const found = read(lookup)
+  return found?.kind === 'found' ? found.branch : null
 }
 
 export function listedInstanceId(): string | null {

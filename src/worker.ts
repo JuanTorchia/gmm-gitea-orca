@@ -1,6 +1,7 @@
 // Everything with access: the servers, the tokens, Git and Orca's workspaces. Panels only ask.
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
+import * as actions from './actions'
 import * as gitea from './gitea'
 import type { ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
 import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
@@ -9,6 +10,8 @@ const INSTANCES = 'instances'
 const LINKS = 'links'
 const GIT_TIMEOUT_MS = 5_000
 const GIT_AT_ONCE = 8
+/** A server updated meanwhile is noticed after this long. */
+const VERSION_TTL_MS = 10 * 60_000
 
 const tokenKey = (id: string) => `token.${id}`
 const headersKey = (id: string) => `headers.${id}`
@@ -49,6 +52,7 @@ async function settle<T>(run: () => Promise<T>): Promise<Result<T>> {
 
 export default function activate(orca: OrcaWorkerApi): void {
   const starting = new Map<string, Promise<WorkspaceLink>>()
+  const versions = new Map<string, { version: actions.Version; at: number }>()
 
   async function saved(): Promise<Instance[]> {
     return ((await orca.storage.get(INSTANCES)) as Instance[] | null) ?? []
@@ -70,6 +74,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!instance) throw new Error('That server is no longer connected.')
     const token = instance.login ? await orca.secrets.get(tokenKey(id)) : null
     return { instance, server: { url: instance.url, token, headers: await savedHeaders(instance) } }
+  }
+
+  async function openActions(id: string): Promise<{ server: gitea.Server; version: actions.Version }> {
+    const { server } = await open(id)
+    const known = versions.get(id)
+    if (known && Date.now() - known.at < VERSION_TTL_MS) return { server, version: known.version }
+    const version = await actions.getVersion(server)
+    versions.set(id, { version, at: Date.now() })
+    return { server, version }
   }
 
   async function savedHeaders(instance: Instance | undefined): Promise<Header[]> {
@@ -121,7 +134,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const remotes = await readRemotes(workspace.path)
     if (remotes.length === 0) return { kind: 'no-remote' }
     const repos = matchRemotes(remotes, await instances())
-    if (repos.length > 0) return { kind: 'found', repos }
+    if (repos.length > 0) return { kind: 'found', repos, branch: workspace.branch }
     const remote = remotes.find((entry) => !isOtherForge(entry.hostname)) ?? remotes[0]
     return { kind: 'unmatched', host: remote.hostname, url: guessUrl(remote) }
   }
@@ -226,6 +239,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('issue.setState', ({ instanceId, fullName, number, state }) =>
     settle(async () => gitea.setState((await open(instanceId)).server, fullName, number, state))
   )
+  orca.panels.handle('runs.list', (query) =>
+    settle(async () => {
+      const { server, version } = await openActions(query.instanceId)
+      return actions.listRuns(server, version, query)
+    })
+  )
+  orca.panels.handle('run.jobs', ({ instanceId, fullName, id, number }) =>
+    settle(async () => {
+      const { server, version } = await openActions(instanceId)
+      return actions.listJobs(server, version, fullName, { id, number })
+    })
+  )
+  orca.panels.handle('runners.list', ({ instanceId, fullName }) => settle(async () => actions.listRunners((await open(instanceId)).server, fullName)))
   orca.panels.handle('projects.list', ({ instanceId, fullName }) => settle(() => projects(instanceId, fullName)))
   orca.panels.handle('links.list', () => settle(links))
   orca.panels.handle('workspace.start', (input) => settle(() => start(input)))

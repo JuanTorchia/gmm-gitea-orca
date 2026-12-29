@@ -1,10 +1,10 @@
 // Made-up data for the panel's tests and check scenarios.
 import type { MockRequests } from 'orca/testing'
-import type { Instance, Issue, IssueDetail, RepoLookup } from './protocol'
+import type { Instance, Issue, IssueDetail, JobList, RepoLookup, Run } from './protocol'
 import { CODEBERG } from './remote'
 
 export const INSTANCE: Instance = { id: 'main', url: 'https://git.example.com', label: 'git.example.com', login: 'juan', sshHost: null }
-export const CODEBERG_REPO: RepoLookup = { kind: 'found', repos: [{ instanceId: 'codeberg', fullName: 'forgejo/forgejo', remote: 'origin' }] }
+export const CODEBERG_REPO: RepoLookup = { kind: 'found', repos: [{ instanceId: 'codeberg', fullName: 'forgejo/forgejo', remote: 'origin' }], branch: 'main' }
 
 const issue = (number: number, title: string, over: Partial<Issue> = {}): Issue => ({
   number,
@@ -32,17 +32,59 @@ const detail = (over: Partial<IssueDetail> = {}): IssueDetail => ({
   ...over
 })
 
+const run = (number: number, title: string, over: Partial<Run> = {}): Run => ({
+  id: number + 100,
+  number,
+  title,
+  workflow: 'ci.yml',
+  branch: 'fix/coupon',
+  pull: null,
+  event: 'push',
+  sha: '4f1c2d9e8b7a',
+  status: 'success',
+  url: `https://git.example.com/acme/storefront/actions/runs/${number}`,
+  startedAt: Date.parse('2026-12-16T09:00:00Z'),
+  stoppedAt: Date.parse('2026-12-16T09:04:00Z'),
+  ...over
+})
+
+export const RUNS: Run[] = [
+  run(42, 'Round the coupon discount', { status: 'failure', branch: null, pull: 7, event: 'pull_request' }),
+  run(41, 'Round the coupon discount', { workflow: 'lint.yml' })
+]
+
+export const JOBS: JobList = {
+  jobs: [
+    { id: 1, name: 'build', status: 'success', steps: [] },
+    {
+      id: 2,
+      name: 'test',
+      status: 'failure',
+      steps: [
+        { number: 1, name: 'Install', status: 'success' },
+        { number: 2, name: 'Unit tests', status: 'failure' }
+      ]
+    }
+  ],
+  partial: false,
+  server: 'Forgejo 17.0.5',
+  features: { runs: true, jobs: true }
+}
+
 /** A worker that answers every request well. */
 export const requests = (): MockRequests => ({
   'instances.list': { ok: true, value: [INSTANCE, CODEBERG] },
   'instances.connect': { ok: true, value: INSTANCE },
   'instances.disconnect': { ok: true, value: null },
-  'repo.lookup': { ok: true, value: { kind: 'found', repos: [{ instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }] } },
+  'repo.lookup': { ok: true, value: { kind: 'found', repos: [{ instanceId: 'main', fullName: 'acme/storefront', remote: 'origin' }], branch: 'fix/coupon' } },
   'issues.list': { ok: true, value: { issues: ISSUES, total: 3, nextPage: 2 } },
   'issues.facets': { ok: true, value: { labels: ['bug', 'feature'], milestones: ['v1.2'] } },
   'issue.get': { ok: true, value: detail() },
   'issue.comment': { ok: true, value: null },
   'issue.setState': ({ state }) => ({ ok: true, value: detail({ state }) }),
+  'runs.list': { ok: true, value: { runs: RUNS, nextPage: null, pull: { number: 7, title: 'Fix coupons', url: 'https://git.example.com/acme/storefront/pulls/7' } } },
+  'run.jobs': { ok: true, value: JOBS },
+  'runners.list': { ok: true, value: [{ name: 'builder', status: 'idle' }] },
   'projects.list': { ok: true, value: [{ id: 'p1', name: 'storefront', hostId: 'local', matches: true }] },
   'links.list': { ok: true, value: {} },
   'workspace.start': ({ name }) => ({ ok: true, value: { workspaceId: 'w9', name } }),

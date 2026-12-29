@@ -1,6 +1,6 @@
 import { assert, type MockRequests, mockHost, mount, type TestPanel, test } from 'orca/testing'
 import * as panel from './panel'
-import { CODEBERG_REPO, INSTANCE, ISSUES, requests } from './fixtures'
+import { CODEBERG_REPO, INSTANCE, ISSUES, JOBS, requests } from './fixtures'
 
 async function open(over: MockRequests = {}, persisted: Record<string, unknown> = {}) {
   const host = mockHost({ requests: { ...requests(), ...over }, results: { 'shell.openExternal': { opened: true } } })
@@ -67,12 +67,12 @@ test('loads the next page after the first', async () => {
 
 test('shows my issues across repositories', async () => {
   const view = await open()
-  await view.select({ label: 'Issues', type: 'Tabs' }, 'mine')
+  await view.select({ label: 'View', type: 'Tabs' }, 'mine')
   await view.select({ label: 'Show' }, 'created')
   assert.deepEqual(asked(view, 'issues.list').at(-1), { instanceId: 'main', scope: 'created', state: 'open', search: '', page: 1 })
   assert.ok(view.find({ text: /acme\/storefront#1/ }))
   // The repository tab is right at once, without a new lookup.
-  await view.select({ label: 'Issues', type: 'Tabs' }, 'repo')
+  await view.select({ label: 'View', type: 'Tabs' }, 'repo')
   assert.equal(asked(view, 'issues.list').at(-1)?.repo, 'acme/storefront')
   await done(view)
 })
@@ -150,6 +150,28 @@ test('says why a project on a WSL host is missing', async () => {
   await view.press({ type: 'ListItem', text: /Checkout fails/ })
   await view.press({ text: 'Start workspace' })
   assert.ok(view.find({ text: /does not show plugins the projects on WSL hosts or paired servers/ }))
+  await done(view)
+})
+
+test("shows the branch's runs, and the jobs of one", async () => {
+  const view = await open()
+  await view.select({ label: 'View', type: 'Tabs' }, 'actions')
+  assert.deepEqual(asked(view, 'runs.list'), [{ instanceId: 'main', fullName: 'acme/storefront', branch: 'fix/coupon', failed: false, page: 1 }])
+  assert.ok(view.find({ text: 'Pull request #7: Fix coupons' }))
+  assert.ok(view.find({ text: 'Runners: builder (idle)' }))
+  await view.press({ text: 'All branches' })
+  await view.toggle({ label: 'Failed only' })
+  assert.deepEqual(asked(view, 'runs.list').at(-1), { instanceId: 'main', fullName: 'acme/storefront', branch: null, failed: true, page: 1 })
+  await view.press({ type: 'ListItem', text: /pull request #7/ })
+  assert.deepEqual(asked(view, 'run.jobs'), [{ instanceId: 'main', fullName: 'acme/storefront', id: 142, number: 42 }])
+  assert.ok(view.find({ text: 'Unit tests' }))
+  await done(view)
+})
+
+test('says when a server lists only the jobs that started', async () => {
+  const view = await open({ 'run.jobs': { ok: true, value: { ...JOBS, partial: true, server: 'Forgejo 15.0.3' } } }, { tab: 'actions' })
+  await view.press({ type: 'ListItem', text: /lint\.yml/ })
+  assert.ok(view.find({ text: /Forgejo 15\.0\.3 does not offer more/ }))
   await done(view)
 })
 

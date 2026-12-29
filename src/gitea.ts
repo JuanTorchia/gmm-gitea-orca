@@ -78,7 +78,7 @@ async function describeStatus(response: Response, server: Server): Promise<strin
 type Params = Record<string, string | number | boolean | undefined>
 type Reply = { data: unknown; total: number | null; hasNext: boolean }
 
-async function request(server: Server, method: string, path: string, options: { params?: Params; body?: object } = {}): Promise<Reply> {
+export async function request(server: Server, method: string, path: string, options: { params?: Params; body?: object } = {}): Promise<Reply> {
   const url = new URL(`${server.url}/api/v1${path}`)
   for (const [key, value] of Object.entries(options.params ?? {})) if (value !== undefined) url.searchParams.set(key, String(value))
   const headers: Record<string, string> = {
@@ -156,7 +156,7 @@ function toDetail(raw: RawIssue, repo: string): IssueDetail {
   return { ...toIssue(raw, repo), body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n\n…` : body }
 }
 
-const repoPath = (fullName: string) => `/repos/${fullName.split('/').map(encodeURIComponent).join('/')}`
+export const repoPath = (fullName: string) => `/repos/${fullName.split('/').map(encodeURIComponent).join('/')}`
 
 export async function getLogin(server: Server): Promise<string> {
   const { data } = await request(server, 'GET', '/user')
