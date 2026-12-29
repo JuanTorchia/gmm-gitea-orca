@@ -20,7 +20,7 @@ import { loadSurroundings, reloadRuns, runNotice } from './runs'
 import { buildPrompt, workspaceName } from './start'
 
 export type Tab = 'repo' | 'mine' | 'actions'
-export type Screen = 'list' | 'issue' | 'run' | 'start' | 'servers'
+export type Screen = 'list' | 'issue' | 'new' | 'run' | 'start' | 'servers'
 export type Listing = { issues: Issue[]; total: number | null; nextPage: number | null; loading: boolean; error: string | null }
 export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | null; error: string | null }
 export type StartForm = {
@@ -71,6 +71,11 @@ export const opened = atom<Opened | null>(null)
 export const comment = atom('')
 export const issueBusy = atom(false)
 export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
+
+export const draftTitle = atom('')
+export const draftBody = atom('')
+export const draftBusy = atom(false)
+export const draftError = atom<string | null>(null)
 
 export const startForm = atom<StartForm | null>(null)
 export const agent = atom('agent', 'claude', { persist: 'plugin' })
@@ -244,6 +249,31 @@ export async function openIssue(instanceId: string, issue: Issue): Promise<void>
   set(screen, 'issue')
   const answer = await ask(plugin.request('issue.get', refOf(target)))
   if (isOpened(target)) set(opened, answer.ok ? { ...target, issue: answer.value, detail: answer.value } : { ...target, error: answer.error })
+}
+
+/** The draft stays when the person leaves, until it is sent. */
+export function newIssue(): void {
+  set(draftError, null)
+  set(screen, 'new')
+}
+
+export async function createIssue(): Promise<void> {
+  const ref = read(repo)
+  const title = read(draftTitle).trim()
+  if (!ref || !title || read(draftBusy)) return
+  set(draftBusy, true)
+  set(draftError, null)
+  const answer = await ask(plugin.request('issue.create', { instanceId: ref.instanceId, fullName: ref.fullName, title, body: read(draftBody).trim() }))
+  set(draftBusy, false)
+  if (!answer.ok) return set(draftError, answer.error)
+  set(draftTitle, '')
+  set(draftBody, '')
+  void reload()
+  if (read(screen) !== 'new') return
+  set(opened, { instanceId: ref.instanceId, issue: answer.value, detail: answer.value, error: null })
+  set(comment, '')
+  set(issueNotice, { tone: 'success', text: 'Issue created.' })
+  set(screen, 'issue')
 }
 
 export async function sendComment(): Promise<void> {

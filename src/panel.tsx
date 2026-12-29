@@ -2,6 +2,7 @@ import { Box, Heading, IconButton, read, Skeleton, Tab, Tabs } from 'orca'
 import { ActionsView } from './views/actions'
 import { IssueView } from './views/issue'
 import { MineView, RepoView } from './views/list'
+import { NewIssueView } from './views/new'
 import { RunView } from './views/run'
 import { ServersView } from './views/servers'
 import { StartView } from './views/start'
@@ -39,6 +40,8 @@ export default function Panel() {
   switch (read(screen)) {
     case 'issue':
       return <IssueView />
+    case 'new':
+      return <NewIssueView />
     case 'run':
       return <RunView />
     case 'start':

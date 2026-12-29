@@ -270,6 +270,17 @@ test('offers organization labels when it can read them', async () => {
   assert.deepEqual(value(await worker.request('issues.facets', ref)).labels, ['bug', 'customer'])
 })
 
+test('creates an issue once the person allows changes', async () => {
+  const { worker, instance } = await connected()
+  routes['POST /api/v1/repos/acme/app/issues'] = ({ body }) => ({ status: 201, body: rawIssue(5, JSON.parse(body)) })
+  const draft = { instanceId: instance.id, fullName: 'acme/app', title: 'It breaks', body: '**Always**' }
+  assert.match(failure(await worker.request('issue.create', draft)), /Changes are off/)
+  assert.equal(seen.length, 0)
+  value(await worker.request('instances.allowChanges', { id: instance.id, allow: true }))
+  const issue = value(await worker.request('issue.create', draft))
+  assert.deepEqual([issue.number, issue.title, issue.body, issue.repo], [5, 'It breaks', '**Always**', 'acme/app'])
+})
+
 test('comments on an issue and closes it', async () => {
   const { worker, instance } = await connected()
   routes['POST /api/v1/repos/acme/app/issues/1/comments'] = () => ({ status: 201, body: { id: 1 } })

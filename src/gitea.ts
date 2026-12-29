@@ -273,6 +273,11 @@ export async function getIssue(server: Server, fullName: string, number: number)
   return toDetail(data as RawIssue, fullName)
 }
 
+export async function createIssue(server: Server, fullName: string, title: string, body: string): Promise<IssueDetail> {
+  const { data } = await request(server, 'POST', `${repoPath(fullName)}/issues`, { body: { title, body } })
+  return toDetail(data as RawIssue, fullName)
+}
+
 export async function addComment(server: Server, fullName: string, number: number, body: string): Promise<void> {
   await request(server, 'POST', `${repoPath(fullName)}/issues/${number}/comments`, { body: { body } })
 }

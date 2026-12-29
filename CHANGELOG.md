@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Job logs, with what looks like a secret masked, and buttons to run again or cancel, on servers that offer them. The buttons stay off until you allow changes for that server.
 - **Fix with an agent** on a failed run: starts an agent with the failed jobs and their logs, in the current workspace or in a new one from the run's branch.
 - The state of the repository's push mirrors, with the error of one that fails.
+- **New issue**, on servers where you allow changes.
 
 ### Fixed
 

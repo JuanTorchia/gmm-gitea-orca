@@ -132,10 +132,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** For what changes a server: refuses until the person allows it there. */
-  async function openForChanges(id: string): Promise<{ server: gitea.Server; version: actions.Version }> {
-    const { instance } = await open(id)
+  async function openForChanges(id: string): Promise<{ server: gitea.Server }> {
+    const { instance, server } = await open(id)
     if (!instance.allowChanges) throw new Error(`Changes are off for ${instance.label}. Turn them on under Servers.`)
-    return openActions(id)
+    return { server }
   }
 
   async function lookup(workspaceId: string | null): Promise<RepoLookup> {
@@ -245,6 +245,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('issue.get', ({ instanceId, fullName, number }) =>
     settle(async () => gitea.getIssue((await open(instanceId)).server, fullName, number))
   )
+  orca.panels.handle('issue.create', ({ instanceId, fullName, title, body }) =>
+    settle(async () => gitea.createIssue((await openForChanges(instanceId)).server, fullName, title, body))
+  )
   orca.panels.handle('issue.comment', ({ instanceId, fullName, number, body }) =>
     settle(async () => {
       await gitea.addComment((await open(instanceId)).server, fullName, number, body)
@@ -280,7 +283,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
   orca.panels.handle('run.rerun', ({ instanceId, fullName, id, jobId }) =>
     settle(async () => {
-      const { server, version } = await openForChanges(instanceId)
+      await openForChanges(instanceId)
+      const { server, version } = await openActions(instanceId)
       await actions.rerun(server, version, fullName, id, jobId)
       return null
     })

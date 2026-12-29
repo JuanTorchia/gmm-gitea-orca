@@ -172,6 +172,7 @@ declare module 'orca' {
     'issues.list': { input: IssueQuery; output: Result<IssuePage> }
     'issues.facets': { input: RepoRef; output: Result<Facets> }
     'issue.get': { input: IssueRef; output: Result<IssueDetail> }
+    'issue.create': { input: RepoRef & { title: string; body: string }; output: Result<IssueDetail> }
     'issue.comment': { input: IssueRef & { body: string }; output: Result<null> }
     'issue.setState': { input: IssueRef & { state: IssueState }; output: Result<IssueDetail> }
     'runs.list': { input: RunQuery; output: Result<RunPage> }

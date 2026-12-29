@@ -19,6 +19,7 @@ import {
   milestone,
   mineInstance,
   mineInstanceId,
+  newIssue,
   openIssue,
   reload,
   repo,
@@ -320,6 +321,11 @@ export function RepoView() {
               void reload()
             }}
           />
+        ) : null}
+        {instance?.allowChanges ? (
+          <Button size="xs" variant="ghost" icon="add" onPress={newIssue}>
+            New issue
+          </Button>
         ) : null}
       </Box>
       {read(filtersOpen) ? <Filters /> : null}

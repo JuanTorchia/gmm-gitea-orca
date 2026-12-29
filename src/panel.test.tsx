@@ -118,6 +118,21 @@ test('reads an issue, opens it in the browser, comments and closes', async () =>
   await done(view)
 })
 
+test('creates an issue where changes are allowed', async () => {
+  const view = await open()
+  assert.equal(view.find({ text: 'New issue' }), null)
+  await view.post('instances.changed', [{ ...INSTANCE, allowChanges: true }])
+  await view.press({ text: 'New issue' })
+  assert.equal(view.find({ type: 'Button', text: 'Create issue' })?.disabled, true)
+  await view.type({ label: 'Title' }, 'It breaks')
+  await view.type({ label: 'Description' }, 'Always')
+  await view.press({ text: 'Create issue' })
+  assert.deepEqual(asked(view, 'issue.create'), [{ instanceId: 'main', fullName: 'acme/storefront', title: 'It breaks', body: 'Always' }])
+  assert.ok(view.find({ text: 'Issue created.' }))
+  assert.ok(view.find({ text: 'Start workspace' }))
+  await done(view)
+})
+
 test('starts a workspace from an issue', async () => {
   const view = await open()
   await view.press({ type: 'ListItem', text: /Checkout fails/ })

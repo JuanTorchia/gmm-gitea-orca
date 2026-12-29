@@ -28,7 +28,7 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 - **Automatic workspace remote detection** — detects the focused workspace's Git remotes (`origin`, `upstream`, or additional remotes), matches them to your connected servers, and offers a one-click **Connect** prefilled with the host when an unknown self-hosted server is detected.
 - **Repository issues & filters** — filter by **Open / Closed**, **Assigned to me**, multiple **labels** (including organization-level labels), **milestone**, and full-text search, with pagination.
 - **All my issues across repositories** — switch to the **My issues** tab to see issues **Assigned to me**, **Created by me**, or **Mentioning me** across every repository on a server.
-- **Issue details & quick actions** — render Markdown bodies, view labels, milestone, assignees, and comment count, open the issue in your browser, post comments, and close or reopen issues directly from the sidebar.
+- **Issue details & quick actions** — render Markdown bodies, view labels, milestone, assignees, and comment count, open the issue in your browser, create issues once you allow changes for that server, post comments, and close or reopen issues directly from the sidebar.
 - **Actions** — see the CI runs of the focused branch and its open pull request, or of the whole repository, with their jobs, the log of a failed one and the state of the runners. Run them again or cancel them once you allow changes for that server.
 - **Mirrors** — see when the server last pushed the repository to its mirrors, such as GitHub, and why a push failed.
 - **Fix a failed run with an agent** — start an agent with the failed jobs and the end of their logs, in the current workspace when it is on that branch, or in a new workspace from it. You read and edit the prompt first.
@@ -81,7 +81,7 @@ orca plugin install https://github.com/JuanTorchia/gmm-gitea-orca
 3. Create a personal access token at `<your-server>/user/settings/applications` (the panel links directly to it once you type your server URL) with these scopes:
    - `read:user` — verify your login for **Assigned to me** and **My issues**
    - `read:repository` — read repositories and discover custom SSH clone hosts
-   - `read:issue` (or `write:issue` to comment and close/reopen issues)
+   - `read:issue` (or `write:issue` to create, comment and close/reopen issues)
    - `read:organization` *(optional)* — include organization-level labels in the label filter
 4. Focus any workspace whose Git remote points to a connected server (or Codeberg) to browse its issues, or open **My issues** to see tasks across all repositories.
 5. Select an issue, review its description, and click **Start workspace** to create a worktree and launch an agent with the issue prompt.

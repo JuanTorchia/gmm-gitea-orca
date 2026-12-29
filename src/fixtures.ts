@@ -81,6 +81,7 @@ export const requests = (): MockRequests => ({
   'issues.list': { ok: true, value: { issues: ISSUES, total: 3, nextPage: 2 } },
   'issues.facets': { ok: true, value: { labels: ['bug', 'feature'], milestones: ['v1.2'] } },
   'issue.get': { ok: true, value: detail() },
+  'issue.create': ({ title, body }) => ({ ok: true, value: detail({ number: 3, title, body, labels: [], assignees: [], comments: 0 }) }),
   'issue.comment': { ok: true, value: null },
   'issue.setState': ({ state }) => ({ ok: true, value: detail({ state }) }),
   'runs.list': { ok: true, value: { runs: RUNS, nextPage: null, pull: { number: 7, title: 'Fix coupons', url: 'https://git.example.com/acme/storefront/pulls/7' } } },

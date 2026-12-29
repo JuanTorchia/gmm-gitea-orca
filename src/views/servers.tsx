@@ -120,7 +120,7 @@ function Server({ instance }: { instance: Instance }) {
       {instance.login ? (
         <Checkbox
           label="Allow changes from this panel"
-          description="Run CI again and cancel it. Needs a token that can write to repositories."
+          description="Create issues, and run CI again or cancel it. The token must be able to write to issues and repositories."
           checked={instance.allowChanges === true}
           onChange={(allow) => void allowChanges(instance.id, allow)}
         />
