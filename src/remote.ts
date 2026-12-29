@@ -1,5 +1,5 @@
 // Git remotes and server addresses, with no I/O.
-import type { Instance, RepoRef } from './protocol'
+import type { Header, Instance, RepoRef } from './protocol'
 
 export const CODEBERG: Instance = {
   id: 'codeberg',
@@ -36,6 +36,25 @@ export function normalizeBaseUrl(input: string): string {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The server URL must start with https:// or http://.')
   if (url.username || url.password) throw new Error('Leave the user name and password out of the URL, and use a token instead.')
   return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '')
+}
+
+/** Set by the plugin or by HTTP itself. */
+const RESERVED_HEADERS = /^(authorization|host|accept|user-agent|connection|transfer-encoding|content-.*)$/i
+
+/** The headers a person typed, without the empty rows; throws with a message that never quotes a value. */
+export function cleanHeaders(rows: Header[]): Header[] {
+  const headers = rows.map(({ name, value }) => ({ name: name.trim(), value: value.trim() })).filter(({ name, value }) => name || value)
+  const seen = new Set<string>()
+  for (const { name, value } of headers) {
+    if (!name) throw new Error('An access header has a value but no name.')
+    if (!/^[\w!#$%&'*+.^`|~-]+$/.test(name)) throw new Error('A header name can only have letters, digits and dashes, such as CF-Access-Client-Id.')
+    if (RESERVED_HEADERS.test(name)) throw new Error(`The header ${name} cannot be changed: the plugin sets it.`)
+    if (!value) throw new Error(`The header ${name} has no value.`)
+    if (!/^[\x20-\x7e]+$/.test(value)) throw new Error(`The value of ${name} has characters a header cannot carry.`)
+    if (seen.has(name.toLowerCase())) throw new Error(`The header ${name} is there twice.`)
+    seen.add(name.toLowerCase())
+  }
+  return headers
 }
 
 export const labelOf = (url: string): string => url.replace(/^https?:\/\//, '')

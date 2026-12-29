@@ -2,6 +2,7 @@
 import { atom, on, type PanelContext, plugin, read, set, update } from 'orca'
 import {
   type Facets,
+  type Header,
   type Instance,
   type Issue,
   type IssueDetail,
@@ -65,6 +66,8 @@ export const agent = atom('agent', 'claude', { persist: 'plugin' })
 
 export const serverUrl = atom('')
 export const token = atom('')
+/** The header rows being typed, or null to keep what is saved for that server. */
+export const headerRows = atom<Header[] | null>(null)
 export const connecting = atom(false)
 export const connectError = atom<string | null>(null)
 export const confirmingDisconnect = atom<string | null>(null)
@@ -303,6 +306,7 @@ export async function openWorkspace(): Promise<void> {
 export function showServers(url = ''): void {
   set(serverUrl, url)
   set(token, '')
+  set(headerRows, null)
   set(connectError, null)
   set(confirmingDisconnect, null)
   set(screen, 'servers')
@@ -312,11 +316,13 @@ export async function connect(): Promise<void> {
   if (read(connecting)) return
   set(connecting, true)
   set(connectError, null)
-  const answer = await ask(plugin.request('instances.connect', { url: read(serverUrl), token: read(token) }, { timeoutMs: 60_000 }))
+  const headers = read(headerRows)
+  const answer = await ask(plugin.request('instances.connect', { url: read(serverUrl), token: read(token), ...(headers ? { headers } : {}) }, { timeoutMs: 60_000 }))
   set(connecting, false)
   if (!answer.ok) return set(connectError, answer.error)
   set(serverUrl, '')
   set(token, '')
+  set(headerRows, null)
   set(screen, 'list')
 }
 

@@ -23,6 +23,7 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 ## Features
 
 - **Multiple Gitea & Forgejo instances** — connect as many servers as you work with (including subpath installs such as `https://git.example.com/gitea` and custom SSH hosts/ports).
+- **Servers behind an access proxy** — add the headers that Cloudflare Access or another proxy asks for; they are kept in the system keyring and sent only to that server.
 - **Codeberg out of the box** — browse public Codeberg repositories with zero configuration, or add a personal access token for private repositories, **Assigned to me**, and commenting.
 - **Automatic workspace remote detection** — detects the focused workspace's Git remotes (`origin`, `upstream`, or additional remotes), matches them to your connected servers, and offers a one-click **Connect** prefilled with the host when an unknown self-hosted server is detected.
 - **Repository issues & filters** — filter by **Open / Closed**, **Assigned to me**, multiple **labels** (including organization-level labels), **milestone**, and full-text search, with pagination.
@@ -84,20 +85,33 @@ orca plugin install https://github.com/JuanTorchia/gmm-gitea-orca
 
 > **WSL hosts and paired servers**: Orca does not list their projects to plugins, so **Start workspace** cannot offer them. Create those workspaces from Orca's sidebar.
 
+### Servers behind Cloudflare Access or another proxy
+
+If your server sits behind a proxy that asks for sign-in, API calls get its sign-in page instead of an answer. There are two ways in:
+
+- **Access headers.** When you connect the server, open **Access headers** and add what the proxy asks for. For Cloudflare Access, create a service token, allow it with a policy whose action is **Service Auth**, and fill in `CF-Access-Client-Id` and `CF-Access-Client-Secret`. You still need a Gitea or Forgejo token.
+- **An SSH tunnel**, when you would rather not create a service token and can reach the server's machine over SSH. Forward a local port to the server's HTTP port, then connect `http://127.0.0.1:3000` in the panel:
+
+  ```sh
+  ssh -N -L 127.0.0.1:3000:127.0.0.1:3000 you@server.example.com
+  ```
+
+  The panel works while the tunnel is up. Workspaces with SSH remotes are still recognized, because the server says which SSH host it uses.
+
 ---
 
 ## Security & permissions
 
 This plugin runs with the `trusted-worker` execution profile so its Node.js worker can talk to your Gitea/Forgejo servers, read local Git remotes, and start Orca workspaces.
 
-- **Tokens stay in Orca's OS keyring** (`secrets:own`). The plugin refuses to save tokens when no system keyring is available, never puts tokens in plugin storage or logs, never sends them to the UI panel, and uses `redirect: 'manual'` so tokens are never forwarded to unexpected hosts.
+- **Tokens and access headers stay in Orca's OS keyring** (`secrets:own`). The plugin refuses to save them when no system keyring is available, never puts them in plugin storage or logs, and never sends saved ones to the UI panel. They go only to the server they were saved for: redirects are not followed.
 - **Custom CA certificates**: for self-hosted instances behind a private CA, start Orca with `NODE_EXTRA_CA_CERTS` or `NODE_USE_SYSTEM_CA=1`.
 - **Prompt safety**: issue titles and bodies are wrapped in a dynamically sized Markdown fence and editable before launching an agent.
 
 | Capability | Why it is requested |
 | --- | --- |
-| `storage:own` | Save connected server metadata (URLs, usernames, SSH hosts — never tokens) and issue-to-workspace links |
-| `secrets:own` | Store and read personal access tokens in Orca's encrypted secret store |
+| `storage:own` | Save connected server metadata (URLs, usernames, SSH hosts and access header names — never tokens or header values) and issue-to-workspace links |
+| `secrets:own` | Store and read personal access tokens and access headers in Orca's encrypted secret store |
 | `workspace:read` | Detect the focused workspace's Git remotes and match Orca Git projects |
 | `workspace:write` | Open an already-started workspace from an issue |
 | `workspace:create` | Create a new worktree/workspace from an issue |

@@ -165,6 +165,32 @@ test('connects an unknown server from the workspace', async () => {
   await done(view)
 })
 
+test('sends the access headers a person types, and nothing when they stay as saved', async () => {
+  const view = await open({ 'instances.list': { ok: true, value: [{ ...INSTANCE, headerNames: ['X-Key'] }] } })
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  await view.type({ label: 'Server URL' }, 'https://git.new.example')
+  await view.toggle({ type: 'Collapsible' })
+  await view.press({ text: 'Cloudflare Access' })
+  assert.equal(view.valueOf({ label: 'Header 1' }), 'CF-Access-Client-Id')
+  assert.equal(view.find({ label: 'Value 2' })?.props.type, 'password')
+  await view.type({ label: 'Value 1' }, 'id')
+  await view.type({ label: 'Value 2' }, 'hidden')
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.deepEqual(asked(view, 'instances.connect').at(-1)?.headers, [
+    { name: 'CF-Access-Client-Id', value: 'id' },
+    { name: 'CF-Access-Client-Secret', value: 'hidden' }
+  ])
+  assert.ok(!JSON.stringify(view.persisted).includes('hidden'))
+
+  await view.press({ type: 'IconButton', label: 'Servers' })
+  await view.type({ label: 'Server URL' }, INSTANCE.url)
+  await view.toggle({ type: 'Collapsible' })
+  assert.ok(view.find({ text: 'Saved: X-Key' }))
+  await view.press({ type: 'Button', text: 'Connect' })
+  assert.equal(asked(view, 'instances.connect').at(-1)?.headers, undefined)
+  await done(view)
+})
+
 test('disconnecting asks first', async () => {
   const view = await open()
   await view.press({ type: 'IconButton', label: 'Servers' })

@@ -2,8 +2,8 @@
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as gitea from './gitea'
-import type { Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
-import { CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
+import type { ConnectInput, Header, Instance, Links, ProjectOption, RepoLookup, Result, StartInput, WorkspaceLink } from './protocol'
+import { cleanHeaders, CODEBERG, gitRemoteArgs, guessUrl, isOtherForge, labelOf, matchRemotes, normalizeBaseUrl, parseRemote, parseRemotes, type Remote, sameRepo } from './remote'
 
 const INSTANCES = 'instances'
 const LINKS = 'links'
@@ -11,6 +11,7 @@ const GIT_TIMEOUT_MS = 5_000
 const GIT_AT_ONCE = 8
 
 const tokenKey = (id: string) => `token.${id}`
+const headersKey = (id: string) => `headers.${id}`
 
 /** Never rejects: a folder without Git, or one that is gone, has no remotes. */
 function readRemotes(path: string): Promise<Remote[]> {
@@ -67,35 +68,46 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function open(id: string): Promise<{ instance: Instance; server: gitea.Server }> {
     const instance = (await instances()).find((entry) => entry.id === id)
     if (!instance) throw new Error('That server is no longer connected.')
-    return { instance, server: { url: instance.url, token: instance.login ? await orca.secrets.get(tokenKey(id)) : null } }
+    const token = instance.login ? await orca.secrets.get(tokenKey(id)) : null
+    return { instance, server: { url: instance.url, token, headers: await savedHeaders(instance) } }
   }
 
-  async function connect(input: { url: string; token: string }): Promise<Instance> {
+  async function savedHeaders(instance: Instance | undefined): Promise<Header[]> {
+    if (!instance?.headerNames?.length) return []
+    return JSON.parse((await orca.secrets.get(headersKey(instance.id))) ?? '[]')
+  }
+
+  async function connect(input: ConnectInput): Promise<Instance> {
     const url = normalizeBaseUrl(input.url)
     const token = input.token.trim() || null
-    const server = { url, token }
+    const known = (await saved()).find((instance) => instance.url === url)
+    const headers = input.headers ? cleanHeaders(input.headers) : await savedHeaders(known)
+    const server = { url, token, headers }
     let login: string | null = null
-    if (token) {
+    if (token || headers.length > 0) {
       const { status } = await orca.host.call('secrets.protection')
       if (status !== 'os-keyring') {
-        throw new Error('Orca found no system keyring to encrypt the token with. On Linux, install and unlock GNOME Keyring or KWallet, then restart Orca.')
+        throw new Error('Orca found no system keyring to encrypt the token and headers with. On Linux, install and unlock GNOME Keyring or KWallet, then restart Orca.')
       }
-      login = await gitea.getLogin(server)
-    } else await gitea.checkVersion(server)
+    }
+    if (token) login = await gitea.getLogin(server)
+    else await gitea.checkVersion(server)
     // Only helps to recognize SSH remotes on another host name, so a token without the scope still connects.
     const sshUrl = await gitea.getSshUrl(server).catch(() => null)
-    const list = await saved()
-    const known = list.find((instance) => instance.url === url)
     const id = known?.id ?? (url === CODEBERG.url ? CODEBERG.id : crypto.randomUUID())
-    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null }
+    const instance: Instance = { id, url, label: labelOf(url), login, sshHost: (sshUrl && parseRemote('', sshUrl)?.host) || null, headerNames: headers.map(({ name }) => name) }
     if (token) await orca.secrets.set(tokenKey(id), token)
     else await orca.secrets.delete(tokenKey(id))
-    await saveInstances(known ? list.map((entry) => (entry === known ? instance : entry)) : [...list, instance])
+    if (headers.length > 0) await orca.secrets.set(headersKey(id), JSON.stringify(headers))
+    else await orca.secrets.delete(headersKey(id))
+    const list = await saved()
+    await saveInstances(known ? list.map((entry) => (entry.id === id ? instance : entry)) : [...list, instance])
     return instance
   }
 
   async function disconnect(id: string): Promise<null> {
     await orca.secrets.delete(tokenKey(id))
+    await orca.secrets.delete(headersKey(id))
     await saveInstances((await saved()).filter((instance) => instance.id !== id))
     return null
   }

@@ -11,7 +11,14 @@ export type Instance = {
   login: string | null
   /** Where the server says SSH clones go, `host` or `host:port`, when it differs from the web host. */
   sshHost: string | null
+  /** Names of the headers sent to pass a proxy in front of the server. Their values stay with the token. */
+  headerNames?: string[]
 }
+
+export type Header = { name: string; value: string }
+
+/** `headers` replaces the saved ones; without it they stay as they are. */
+export type ConnectInput = { url: string; token: string; headers?: Header[] }
 
 export type RepoRef = { instanceId: string; fullName: string }
 
@@ -90,7 +97,7 @@ export const issueKey = (instanceId: string, issue: Pick<Issue, 'repo' | 'number
 declare module 'orca' {
   interface PluginRequests {
     'instances.list': { output: Result<Instance[]> }
-    'instances.connect': { input: { url: string; token: string }; output: Result<Instance> }
+    'instances.connect': { input: ConnectInput; output: Result<Instance> }
     'instances.disconnect': { input: { id: string }; output: Result<null> }
     'repo.lookup': { input: { workspaceId: string | null }; output: Result<RepoLookup> }
     'issues.list': { input: IssueQuery; output: Result<IssuePage> }

@@ -1,6 +1,6 @@
 // The Gitea API as Forgejo and Codeberg also serve it. Runs in the worker: panels have no network.
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net'
-import type { Facets, Issue, IssueDetail, IssuePage, IssueQuery, IssueState } from './protocol'
+import type { Facets, Header, Issue, IssueDetail, IssuePage, IssueQuery, IssueState } from './protocol'
 
 // Node's 250ms Happy Eyeballs default drops dual-stack hosts like Codeberg on >250ms RTT links.
 if (typeof setDefaultAutoSelectFamilyAttemptTimeout === 'function') setDefaultAutoSelectFamilyAttemptTimeout(2_000)
@@ -12,7 +12,8 @@ const MAX_FACET_PAGES = 10
 /** How far one request looks when the server ignored the label filter. */
 const MAX_FILTERED_PAGES = 10
 
-export type Server = { url: string; token: string | null }
+/** `headers` pass a proxy in front of the server, such as Cloudflare Access. They go only to `url`. */
+export type Server = { url: string; token: string | null; headers: Header[] }
 
 export class GiteaError extends Error {
   readonly status: number | null
@@ -33,15 +34,33 @@ function describeNetworkError(error: unknown, host: string): string {
   return `Could not reach ${host}${code ? ` (${code})` : ''}. Check the URL and your connection.`
 }
 
+/** What to do about a redirect: a proxy's sign-in page, or a server that moved. */
+function describeRedirect(response: Response, url: URL, server: Server): string {
+  const { origin, hostname } = new URL(response.headers.get('location') ?? '', url)
+  const access = hostname.endsWith('.cloudflareaccess.com') || /^cloudflare-access/i.test(response.headers.get('www-authenticate') ?? '')
+  if (access && server.headers.length > 0) {
+    return `Cloudflare Access did not accept the access headers for ${url.host}. Check their values, and that a policy with the action Service Auth allows that service token.`
+  }
+  if (access) {
+    return `${url.host} is behind Cloudflare Access. Add the CF-Access-Client-Id and CF-Access-Client-Secret of a service token under Access headers.`
+  }
+  return `${url.host} redirects to ${origin}. If that is where the server is now, connect with that address. If it is a sign-in page, add the headers its proxy asks for under Access headers.`
+}
+
 async function describeStatus(response: Response, server: Server): Promise<string> {
   const { host } = new URL(server.url)
+  // Gitea answers its API's failures with JSON, so a page comes from something in front of it.
+  if ((response.status === 401 || response.status === 403) && response.headers.get('content-type')?.startsWith('text/html')) {
+    return `A proxy in front of ${host} refused the request (HTTP ${response.status}). ${server.headers.length > 0 ? 'Check the values under Access headers.' : 'Add the headers it asks for under Access headers.'}`
+  }
   const detail = await response
     .json()
     .then((body: unknown) => String((body as { message?: unknown } | null)?.message ?? ''))
     .catch(() => '')
   const scopes = /required[^[]*\[([^\]]+)\]/.exec(detail)?.[1]
   if (scopes) return `The token is missing a permission: ${scopes}. Create one that has it and connect again.`
-  if (response.status === 401) {
+  // A server that hides everything from visitors answers them with 403.
+  if (response.status === 401 || (response.status === 403 && !server.token)) {
     return server.token
       ? `${host} rejected the token. It may have expired or been revoked: connect again with a new one.`
       : `${host} asks for a token. Connect it to continue.`
@@ -62,7 +81,11 @@ type Reply = { data: unknown; total: number | null; hasNext: boolean }
 async function request(server: Server, method: string, path: string, options: { params?: Params; body?: object } = {}): Promise<Reply> {
   const url = new URL(`${server.url}/api/v1${path}`)
   for (const [key, value] of Object.entries(options.params ?? {})) if (value !== undefined) url.searchParams.set(key, String(value))
-  const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': 'gmm-gitea-orca' }
+  const headers: Record<string, string> = {
+    ...Object.fromEntries(server.headers.map(({ name, value }) => [name, value])),
+    Accept: 'application/json',
+    'User-Agent': 'gmm-gitea-orca'
+  }
   if (server.token) headers.Authorization = `token ${server.token}`
   if (options.body) headers['Content-Type'] = 'application/json'
   let response: Response
@@ -71,7 +94,7 @@ async function request(server: Server, method: string, path: string, options: { 
       method,
       headers,
       body: options.body && JSON.stringify(options.body),
-      // Followed redirects could carry the token somewhere the person did not name.
+      // Followed redirects could carry the token and headers somewhere the person did not name.
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS)
     })
@@ -79,8 +102,7 @@ async function request(server: Server, method: string, path: string, options: { 
     throw new GiteaError(describeNetworkError(error, url.host))
   }
   if (response.status >= 300 && response.status < 400) {
-    const { origin } = new URL(response.headers.get('location') ?? '', url)
-    throw new GiteaError(`${url.host} redirects to ${origin}. Connect with the final address instead.`, response.status)
+    throw new GiteaError(describeRedirect(response, url, server), response.status)
   }
   if (!response.ok) throw new GiteaError(await describeStatus(response, server), response.status)
   const count = response.headers.get('x-total-count')

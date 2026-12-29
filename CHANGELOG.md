@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Access headers** per server, for instances behind Cloudflare Access or another proxy that asks for sign-in. Their values are kept in the system keyring and sent only to that server. A redirect to a sign-in page now says what to add.
+
 ### Fixed
 
 - Read the remotes of projects opened through a `\\wsl.localhost\` or `\\wsl$\` path on Windows, where Git can refuse the folder because another user owns it.

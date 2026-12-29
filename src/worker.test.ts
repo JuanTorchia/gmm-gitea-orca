@@ -11,7 +11,7 @@ import * as main from './worker'
 
 const TOKEN = 'secret-token-value'
 type Reply = { status?: number; body?: unknown; headers?: Record<string, string> }
-type Seen = { method: string; url: URL; auth: string | undefined; body: string }
+type Seen = { method: string; url: URL; auth: string | undefined; headers: IncomingMessage['headers']; body: string }
 
 let http: Server
 let url: string
@@ -35,7 +35,7 @@ beforeEach(async () => {
   }
   http = createServer(async (request, response) => {
     const at = new URL(request.url ?? '', url)
-    const call = { method: request.method ?? '', url: at, auth: request.headers.authorization, body: await readBody(request) }
+    const call = { method: request.method ?? '', url: at, auth: request.headers.authorization, headers: request.headers, body: await readBody(request) }
     seen.push(call)
     const { status = 200, body = { message: 'not found' }, headers } = routes[`${call.method} ${at.pathname}`]?.(call) ?? { status: 404 }
     response.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body))
@@ -129,6 +129,77 @@ test('never follows a redirect with the token', async () => {
   routes['GET /api/v1/user'] = () => ({ status: 302, headers: { Location: 'https://elsewhere.example.com/login' } })
   const worker = await boot()
   assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN })), /redirects to https:\/\/elsewhere\.example\.com/)
+})
+
+const ACCESS = [
+  { name: 'CF-Access-Client-Id', value: 'client-id-value' },
+  { name: 'CF-Access-Client-Secret', value: 'client-secret-value' }
+]
+
+/** The server as an access proxy guards it: a redirect to its sign-in page without the right headers. */
+function guardWithAccess() {
+  for (const [route, answer] of Object.entries(routes)) {
+    routes[route] = (request) =>
+      request.headers['cf-access-client-secret'] === ACCESS[1].value
+        ? answer(request)
+        : { status: 302, headers: { Location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' } }
+  }
+}
+
+test('passes an access proxy with headers it keeps only in secrets', async () => {
+  guardWithAccess()
+  const worker = await boot()
+  const connect = (headers?: typeof ACCESS) => worker.request('instances.connect', { url, token: TOKEN, ...(headers ? { headers } : {}) })
+  assert.match(failure(await connect()), /behind Cloudflare Access.*service token/)
+  const refused = failure(await connect([ACCESS[0], { ...ACCESS[1], value: 'wrong-value' }]))
+  assert.match(refused, /did not accept the access headers/)
+  assert.ok(!refused.includes('wrong-value'))
+  assert.deepEqual(worker.host.data().secrets, {})
+
+  const instance = value(await connect(ACCESS))
+  assert.deepEqual(instance.headerNames, ACCESS.map(({ name }) => name))
+  const data = worker.host.data()
+  for (const part of [data.storage, worker.posts, worker.logs, instance]) assert.ok(!JSON.stringify(part).includes('client-secret-value'))
+
+  routes['GET /api/v1/repos/issues/search'] = () => ({ body: [] })
+  seen.length = 0
+  value(await worker.request('issues.list', { instanceId: instance.id, state: 'open', search: '', page: 1, scope: 'assigned' }))
+  assert.equal(seen[0].headers['cf-access-client-secret'], 'client-secret-value')
+  assert.equal(seen[0].auth, `token ${TOKEN}`)
+
+  // Connecting again without headers, as for a new token, keeps them; an empty list removes them.
+  assert.deepEqual(value(await connect()).headerNames, instance.headerNames)
+  assert.match(failure(await connect([])), /behind Cloudflare Access/)
+  value(await worker.request('instances.disconnect', { id: instance.id }))
+  assert.deepEqual(worker.host.data().secrets, {})
+})
+
+test('sends the access headers to no other server', async () => {
+  const { worker } = await connected()
+  value(await worker.request('instances.connect', { url, token: TOKEN, headers: ACCESS }))
+  seen.length = 0
+  value(await worker.request('instances.connect', { url: `${url}/`.replace('127.0.0.1', 'localhost'), token: TOKEN }))
+  assert.ok(seen.length > 0)
+  assert.ok(seen.every((request) => request.headers['cf-access-client-secret'] === undefined))
+})
+
+test('keeps working with a server saved before access headers existed', async () => {
+  const old = { id: 'old', url, label: 'old', login: 'juan', sshHost: null }
+  const worker = await mountWorker(main, {
+    host: mockHost({ results: { 'secrets.protection': { status: 'os-keyring' } }, storage: { instances: [old] }, secrets: { 'token.old': TOKEN } })
+  })
+  routes['GET /api/v1/repos/issues/search'] = () => ({ body: [rawIssue(1)] })
+  const page = value(await worker.request('issues.list', { instanceId: 'old', state: 'open', search: '', page: 1, scope: 'assigned' }))
+  assert.equal(page.issues.length, 1)
+  assert.equal(seen[0].auth, `token ${TOKEN}`)
+})
+
+test('tells a refusal by a proxy from one by the server', async () => {
+  routes['GET /api/v1/user'] = () => ({ status: 403, body: '<html>', headers: { 'Content-Type': 'text/html; charset=UTF-8' } })
+  const worker = await boot()
+  assert.match(failure(await worker.request('instances.connect', { url, token: TOKEN })), /A proxy in front of .* Add the headers/)
+  routes['GET /api/v1/version'] = () => ({ status: 403, body: { message: 'Only signed in user is allowed to call APIs.' } })
+  assert.match(failure(await worker.request('instances.connect', { url, token: '' })), /asks for a token/)
 })
 
 test('explains a missing permission, and an address that is not Gitea', async () => {
