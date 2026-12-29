@@ -30,6 +30,7 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 - **All my issues across repositories** — switch to the **My issues** tab to see issues **Assigned to me**, **Created by me**, or **Mentioning me** across every repository on a server.
 - **Issue details & quick actions** — render Markdown bodies, view labels, milestone, assignees, and comment count, open the issue in your browser, post comments, and close or reopen issues directly from the sidebar.
 - **Actions** — see the CI runs of the focused branch and its open pull request, or of the whole repository, with their jobs, the log of a failed one and the state of the runners. Run them again or cancel them once you allow changes for that server.
+- **Fix a failed run with an agent** — start an agent with the failed jobs and the end of their logs, in the current workspace when it is on that branch, or in a new workspace from it. You read and edit the prompt first.
 - **Start workspace from an issue** — auto-matches the repository to your Orca Git project, generates a clean workspace name (e.g. `12-fix-login-timeout`), prepares an editable prompt with the issue title, body, link, labels, and milestone inside a safe Markdown fence, and launches your preferred agent (or opens a workspace without an agent). Started issues show a **Workspace started** badge and jump straight to **Open workspace**.
 
 | Repository issues & My issues | Issue details & Start workspace | Multi-instance servers |
@@ -122,16 +123,16 @@ This plugin runs with the `trusted-worker` execution profile so its Node.js work
 - **Tokens and access headers stay in Orca's OS keyring** (`secrets:own`). The plugin refuses to save them when no system keyring is available, never puts them in plugin storage or logs, and never sends saved ones to the UI panel. They go only to the server they were saved for: redirects are not followed.
 - **Custom CA certificates**: for self-hosted instances behind a private CA, start Orca with `NODE_EXTRA_CA_CERTS` or `NODE_USE_SYSTEM_CA=1`.
 - **Logs**: only the end of a log is read. Terminal codes and invisible characters are removed, and what looks like a secret is masked. That is a second net under the server's own masking, not a guarantee.
-- **Prompt safety**: issue titles and bodies are wrapped in a dynamically sized Markdown fence and editable before launching an agent.
+- **Prompt safety**: issue titles and bodies, and the names and logs of failed runs, are wrapped in a dynamically sized Markdown fence and editable before launching an agent.
 
 | Capability | Why it is requested |
 | --- | --- |
-| `storage:own` | Save connected server metadata (URLs, usernames, SSH hosts and access header names — never tokens or header values) and issue-to-workspace links |
+| `storage:own` | Save connected server metadata (URLs, usernames, SSH hosts and access header names — never tokens or header values) and links from issues and runs to their workspaces |
 | `secrets:own` | Store and read personal access tokens and access headers in Orca's encrypted secret store |
 | `workspace:read` | Detect the focused workspace's Git remotes and match Orca Git projects |
-| `workspace:write` | Open an already-started workspace from an issue |
-| `workspace:create` | Create a new worktree/workspace from an issue |
-| `agent:launch` | Start your chosen coding agent with the issue prompt when starting a workspace |
+| `workspace:write` | Open an already-started workspace from an issue or run |
+| `workspace:create` | Create a new worktree/workspace from an issue or run |
+| `agent:launch` | Start your chosen coding agent with the prompt you reviewed, in a new workspace or the current one |
 
 ---
 

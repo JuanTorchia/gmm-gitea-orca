@@ -19,7 +19,7 @@ function RunRow({ run }: { run: Run }) {
           <Text size="xs" muted>
             {`${run.workflow} #${run.number} · ${refOf(run)}`}
             {run.startedAt ? ' · ' : ''}
-            {run.startedAt ? <RelativeTime at={run.startedAt} format="short" /> : null}
+            {run.startedAt ? <RelativeTime at={run.startedAt} format="short" muted /> : null}
           </Text>
         </Row>
       </Box>

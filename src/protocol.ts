@@ -120,21 +120,33 @@ export type JobList = {
 /** `step` names the step it belongs to, or is null for the whole job's. */
 export type JobLog = { text: string; cut: boolean; step: string | null }
 
+/** What an agent gets to fix a failed run. `log` is null when the server does not give logs, or not this one. */
+export type FailureReport = {
+  run: Run
+  /** The branch to fix, of the pull request when it is one; null when it is in a fork. */
+  branch: string | null
+  jobs: { name: string; log: JobLog | null }[]
+}
+
 export type RunRef = RepoRef & { id: number }
 
 export type Runner = { name: string; status: 'idle' | 'busy' | 'offline' }
 
-export type ProjectOption = { id: string; name: string; hostId: string | null; matches: boolean }
+/** `remote` is the name the project's Git has for the repository, or null when it does not have it. */
+export type ProjectOption = { id: string; name: string; hostId: string | null; remote: string | null }
 
-/** A workspace this plugin started, by `issueKey`. */
+/** A workspace this plugin started, by `issueKey` or `runKey`. */
 export type WorkspaceLink = { workspaceId: string; name: string }
 export type Links = Record<string, WorkspaceLink>
 
 export type StartInput = {
-  issueKey: string
+  /** What it is for, by `issueKey` or `runKey`. */
+  key: string
   projectId: string
   hostId: string | null
   name: string
+  /** The branch or ref to start from, or null for the project's default. */
+  base: string | null
   agent: string | null
   prompt: string
 }
@@ -144,6 +156,8 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 
 export const issueKey = (instanceId: string, issue: Pick<Issue, 'repo' | 'number'>): string =>
   `${instanceId}:${issue.repo}#${issue.number}`
+
+export const runKey = (instanceId: string, fullName: string, run: Pick<Run, 'id'>): string => `${instanceId}:${fullName}!run${run.id}`
 
 declare module 'orca' {
   interface PluginRequests {
@@ -159,6 +173,7 @@ declare module 'orca' {
     'issue.setState': { input: IssueRef & { state: IssueState }; output: Result<IssueDetail> }
     'runs.list': { input: RunQuery; output: Result<RunPage> }
     'run.get': { input: RunRef; output: Result<JobList> }
+    'run.failure': { input: RunRef; output: Result<FailureReport> }
     'job.log': { input: RepoRef & { jobId: number }; output: Result<JobLog> }
     'run.rerun': { input: RunRef & { jobId: number | null }; output: Result<null> }
     'run.cancel': { input: RunRef; output: Result<null> }
@@ -166,7 +181,8 @@ declare module 'orca' {
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }
     'workspace.start': { input: StartInput; output: Result<WorkspaceLink> }
-    'workspace.open': { input: { issueKey: string }; output: Result<null> }
+    'workspace.open': { input: { key: string }; output: Result<null> }
+    'agent.start': { input: { workspaceId: string; agent: string; prompt: string }; output: Result<null> }
   }
   interface PluginPanelEvents {
     'instances.changed': Instance[]

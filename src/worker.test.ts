@@ -415,6 +415,22 @@ test('reads only the end of a long log, with or without ranges', async () => {
   assert.equal(whole.step, null)
 })
 
+test('collects what failed in a run', async () => {
+  const { worker, instance } = await connected()
+  const ask = async () => value(await worker.request('run.failure', { instanceId: instance.id, fullName: 'acme/app', id: 3 }))
+  version('16.0.7+gitea-1.22.0')
+  routes['GET /api/v1/repos/acme/app/actions/runs/3'] = () => ({ body: forgejoRun(3, { status: 'failure', prettyref: '#7' }) })
+  routes['GET /api/v1/repos/acme/app/actions/runs/3/jobs'] = () => ({ body: [{ id: 4, name: 'test', status: 'failure' }, { id: 5, name: 'lint', status: 'failure' }, { id: 6, name: 'build', status: 'success' }] })
+  routes['GET /api/v1/repos/acme/app/actions/jobs/4/logs'] = () => ({ body: 'expected 3' })
+  const pull = (repo: string) => (routes['GET /api/v1/repos/acme/app/pulls/7'] = () => ({ body: { number: 7, head: { ref: 'fix', repo: { full_name: repo } } } }))
+  pull('acme/app')
+  const report = await ask()
+  assert.equal(report.branch, 'fix')
+  assert.deepEqual(report.jobs, [{ name: 'test', log: { text: 'expected 3', cut: false, step: null } }, { name: 'lint', log: null }])
+  pull('stranger/app')
+  assert.equal((await ask()).branch, null)
+})
+
 test('changes a run only after the person allows it, and keeps that when connecting again', async () => {
   const { worker, instance } = await connected()
   const ref = { instanceId: instance.id, fullName: 'acme/app', id: 3 }
@@ -464,10 +480,10 @@ test('puts the projects that have the repository first', async () => {
     })
   })
   const projects = value(await worker.request('projects.list', { instanceId: instance.id, fullName: 'acme/app' }))
-  assert.deepEqual(projects.map((project) => [project.id, project.matches]), [['p2', true], ['p1', false]])
+  assert.deepEqual(projects.map((project) => [project.id, project.remote]), [['p2', 'origin'], ['p1', null]])
 })
 
-const START = { issueKey: 'i:acme/app#1', projectId: 'p1', hostId: null, name: '1-issue', agent: 'claude', prompt: 'Work on it' }
+const START = { key: 'i:acme/app#1', projectId: 'p1', hostId: null, name: '1-issue', base: null, agent: 'claude', prompt: 'Work on it' }
 
 test('starts one workspace per issue, with the agent and its prompt', async () => {
   let alive = ['w1']
@@ -480,12 +496,21 @@ test('starts one workspace per issue, with the agent and its prompt', async () =
   assert.deepEqual(value(first), { workspaceId: 'w1', name: '1-issue' })
   assert.deepEqual(value(second), value(first))
   assert.deepEqual(worker.host.callsOf('workspace.create'), [{ projectId: 'p1', name: '1-issue', agent: 'claude', prompt: 'Work on it', open: true }])
-  assert.deepEqual(Object.keys(value(await worker.request('links.list'))), [START.issueKey])
-  value(await worker.request('workspace.open', { issueKey: START.issueKey }))
+  assert.deepEqual(Object.keys(value(await worker.request('links.list'))), [START.key])
+  value(await worker.request('workspace.open', { key: START.key }))
 
   alive = []
-  assert.match(failure(await worker.request('workspace.open', { issueKey: START.issueKey })), /no longer exists/)
+  assert.match(failure(await worker.request('workspace.open', { key: START.key })), /no longer exists/)
   assert.deepEqual(value(await worker.request('links.list')), {})
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('starts from the branch of a failed run, or an agent where the person already is', async () => {
+  const worker = await boot({ 'workspace.create': { workspaceId: 'w3' }, 'agent.launch': { terminalId: 't' }, 'workspace.open': { opened: true } })
+  value(await worker.request('workspace.start', { ...START, base: 'origin/fix' }))
+  assert.equal((worker.host.callsOf('workspace.create')[0] as { baseBranch: string }).baseBranch, 'origin/fix')
+  value(await worker.request('agent.start', { workspaceId: 'w1', agent: 'claude', prompt: 'Fix it' }))
+  assert.deepEqual(worker.host.callsOf('agent.launch'), [{ workspaceId: 'w1', agent: 'claude', prompt: 'Fix it' }])
   assert.deepEqual(worker.refusals, [])
 })
 

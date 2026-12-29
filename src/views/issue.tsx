@@ -51,7 +51,7 @@ export function IssueView() {
       </Stack>
       <Row gap="xs" wrap>
         {started ? (
-          <Button icon="terminal" onPress={openWorkspace}>
+          <Button icon="terminal" onPress={() => openWorkspace(keyOf(target))}>
             Open workspace
           </Button>
         ) : (

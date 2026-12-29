@@ -159,11 +159,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       GIT_AT_ONCE,
       async (row) => {
         const repos = isLocal(row.hostId) ? matchRemotes(await readRemotes(row.path), servers) : []
-        const matches = repos.some((repo) => repo.instanceId === instanceId && sameRepo(repo.fullName, fullName))
-        return { id: row.id, name: row.name, hostId: row.hostId, matches }
+        const known = repos.find((repo) => repo.instanceId === instanceId && sameRepo(repo.fullName, fullName))
+        return { id: row.id, name: row.name, hostId: row.hostId, remote: known?.remote ?? null }
       }
     )
-    return options.sort((a, b) => Number(b.matches) - Number(a.matches) || a.name.localeCompare(b.name))
+    return options.sort((a, b) => Number(b.remote !== null) - Number(a.remote !== null) || a.name.localeCompare(b.name))
   }
 
   async function storedLinks(): Promise<Links> {
@@ -197,30 +197,31 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   }
 
-  async function create({ issueKey, projectId, hostId, name, agent, prompt }: StartInput): Promise<WorkspaceLink> {
+  async function create({ key, projectId, hostId, name, base, agent, prompt }: StartInput): Promise<WorkspaceLink> {
     const { workspaceId } = await orca.host.call('workspace.create', {
       projectId,
       ...(hostId ? { hostId } : {}),
       name,
+      ...(base ? { baseBranch: base } : {}),
       ...(agent ? { agent, prompt } : {}),
       open: true
     })
     const link = { workspaceId, name }
-    await changeLinks((all) => ({ ...all, [issueKey]: link }))
+    await changeLinks((all) => ({ ...all, [key]: link }))
     return link
   }
 
   /** A second press while the first one runs gets the same workspace. */
   function start(input: StartInput): Promise<WorkspaceLink> {
-    const running = starting.get(input.issueKey)
+    const running = starting.get(input.key)
     if (running) return running
-    const run = create(input).finally(() => starting.delete(input.issueKey))
-    starting.set(input.issueKey, run)
+    const run = create(input).finally(() => starting.delete(input.key))
+    starting.set(input.key, run)
     return run
   }
 
-  async function openWorkspace(issueKey: string): Promise<null> {
-    const link = (await links())[issueKey]
+  async function openWorkspace(key: string): Promise<null> {
+    const link = (await links())[key]
     if (!link) throw new Error('That workspace no longer exists. You can start a new one.')
     await orca.host.call('workspace.open', { workspaceId: link.workspaceId })
     return null
@@ -264,6 +265,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       return actions.getRun(server, version, fullName, id)
     })
   )
+  orca.panels.handle('run.failure', ({ instanceId, fullName, id }) =>
+    settle(async () => {
+      const { server, version } = await openActions(instanceId)
+      return actions.getFailure(server, version, fullName, id)
+    })
+  )
   orca.panels.handle('job.log', ({ instanceId, fullName, jobId }) =>
     settle(async () => {
       const { server, version } = await openActions(instanceId)
@@ -288,5 +295,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('projects.list', ({ instanceId, fullName }) => settle(() => projects(instanceId, fullName)))
   orca.panels.handle('links.list', () => settle(links))
   orca.panels.handle('workspace.start', (input) => settle(() => start(input)))
-  orca.panels.handle('workspace.open', ({ issueKey }) => settle(() => openWorkspace(issueKey)))
+  orca.panels.handle('agent.start', (input) =>
+    settle(async () => {
+      await orca.host.call('agent.launch', input)
+      await orca.host.call('workspace.open', { workspaceId: input.workspaceId })
+      return null
+    })
+  )
+  orca.panels.handle('workspace.open', ({ key }) => settle(() => openWorkspace(key)))
 }

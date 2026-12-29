@@ -1,7 +1,7 @@
 import { Button, Callout, Card, CodeView, Heading, IconButton, read, RelativeTime, Row, set, shell, Skeleton, Stack, Text } from 'orca'
 import type { Job, JobList } from '../protocol'
-import { cancelRun, openedLog, openedRun, refreshRun, rerun, runBusy, runNotice, toggleLog } from '../runs'
-import { instanceById, screen } from '../state'
+import { cancelRun, keyOfRun, openedLog, openedRun, prepareFix, refreshRun, rerun, runBusy, runNotice, toggleLog } from '../runs'
+import { instanceById, links, openWorkspace, screen } from '../state'
 import { refOf } from './actions'
 import { StatusBadge } from './status'
 
@@ -69,14 +69,14 @@ function Missing({ list }: { list: JobList }) {
   const { jobs, features, partial, server } = list
   const lacks = [
     features.logs ? null : 'logs',
-    features.cancel ? null : 'cancelling',
-    features.rerun ? null : 'running again'
+    features.cancel ? null : 'cancel',
+    features.rerun ? null : 'run again'
   ].filter((name) => name !== null)
   if (lacks.length === 0) return null
   return (
     <Text size="xs" muted>
       {partial ? (jobs.length === 0 ? 'No job of this run has started, or it is too old to list. ' : 'Jobs that have not started are not listed. ') : ''}
-      {`${server} does not offer ${lacks.join(', ')} to plugins. ${server.startsWith('Forgejo') ? 'Forgejo 17 does.' : 'Gitea 28 does.'}`}
+      {`The API of ${server} has no ${lacks.join(', ')}. ${server.startsWith('Forgejo') ? 'Forgejo 17 does.' : 'Gitea 28 does.'}`}
     </Text>
   )
 }
@@ -89,6 +89,7 @@ export function RunView() {
   const instance = instanceById(instanceId)
   const canChange = instance?.allowChanges === true
   const active = isActive(run.status)
+  const started = read(links)[keyOfRun(target)]
   const change = jobs && (active ? jobs.features.cancel : jobs.features.rerun)
   return (
     <Stack gap="md">
@@ -106,11 +107,20 @@ export function RunView() {
           <Text size="xs" muted>
             {`${refOf(run)} · ${run.sha.slice(0, 8)} · ${run.event}`}
             {run.startedAt ? ' · ' : ''}
-            {run.startedAt ? <RelativeTime at={run.startedAt} /> : null}
+            {run.startedAt ? <RelativeTime at={run.startedAt} muted /> : null}
           </Text>
         </Row>
       </Stack>
       <Row gap="xs" wrap>
+        {started ? (
+          <Button icon="terminal" onPress={() => openWorkspace(keyOfRun(target))}>
+            Open workspace
+          </Button>
+        ) : run.status === 'failure' ? (
+          <Button icon="agent" disabled={read(runBusy)} onPress={prepareFix}>
+            Fix with an agent
+          </Button>
+        ) : null}
         {change && canChange ? (
           active ? (
             <Button variant="outline" tone="danger" icon="stop" disabled={read(runBusy)} onPress={cancelRun}>

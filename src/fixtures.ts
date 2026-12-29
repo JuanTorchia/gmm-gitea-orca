@@ -85,6 +85,15 @@ export const requests = (): MockRequests => ({
   'issue.setState': ({ state }) => ({ ok: true, value: detail({ state }) }),
   'runs.list': { ok: true, value: { runs: RUNS, nextPage: null, pull: { number: 7, title: 'Fix coupons', url: 'https://git.example.com/acme/storefront/pulls/7' } } },
   'run.get': { ok: true, value: JOBS },
+  'run.failure': {
+    ok: true,
+    value: {
+      run: RUNS[0],
+      branch: 'fix/coupon',
+      jobs: [{ name: 'test', log: { text: 'FAIL src/coupon.test.ts\n  expected 90 but got 89.99', cut: true, step: 'Unit tests' } }]
+    }
+  },
+  'agent.start': { ok: true, value: null },
   'job.log': ({ jobId }) => ({
     ok: true,
     value:
@@ -96,7 +105,7 @@ export const requests = (): MockRequests => ({
   'run.cancel': { ok: true, value: null },
   'instances.allowChanges': { ok: true, value: null },
   'runners.list': { ok: true, value: [{ name: 'builder', status: 'idle' }] },
-  'projects.list': { ok: true, value: [{ id: 'p1', name: 'storefront', hostId: 'local', matches: true }] },
+  'projects.list': { ok: true, value: [{ id: 'p1', name: 'storefront', hostId: 'local', remote: 'origin' }] },
   'links.list': { ok: true, value: {} },
   'workspace.start': ({ name }) => ({ ok: true, value: { workspaceId: 'w9', name } }),
   'workspace.open': { ok: true, value: null }

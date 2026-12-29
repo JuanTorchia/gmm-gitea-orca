@@ -1,7 +1,7 @@
 // Actions runs and jobs. Gitea and Forgejo grew these endpoints apart, so both shapes are read here.
 import { GiteaError, readTail, repoPath, request, type Server } from './gitea'
 import { cleanLog } from './log'
-import type { ActionsFeatures, Job, JobList, JobLog, Pull, Run, RunPage, RunQuery, Runner, RunStatus, Step } from './protocol'
+import type { ActionsFeatures, FailureReport, Job, JobList, JobLog, Pull, Run, RunPage, RunQuery, Runner, RunStatus, Step } from './protocol'
 
 const PAGE_SIZE = 20
 const TASK_PAGE_SIZE = 50
@@ -10,6 +10,8 @@ const MAX_TASK_PAGES = 4
 /** Failed jobs whose steps are asked for one by one. */
 const MAX_DETAILS = 5
 const LOG_BYTES = 128 * 1024
+/** Failed jobs whose logs an agent gets. */
+const MAX_FAILURE_LOGS = 3
 
 export type Version = { name: 'Forgejo' | 'Gitea'; text: string; features: ActionsFeatures }
 
@@ -209,6 +211,23 @@ export async function getLog(server: Server, version: Version, fullName: string,
     if (error instanceof GiteaError && error.status === 404) throw new GiteaError('The server has no log for this job. It may have expired, or the job never started.', 404)
     throw error
   }
+}
+
+/** What failed in a run, to hand to an agent. */
+export async function getFailure(server: Server, version: Version, fullName: string, id: number): Promise<FailureReport> {
+  const { run, jobs } = await getRun(server, version, fullName, id)
+  const failed = jobs.filter((job) => job.status === 'failure')
+  const [branch, logs] = await Promise.all([
+    run.pull ? readPullBranch(server, fullName, run.pull).catch(() => null) : run.branch,
+    version.features.logs ? Promise.all(failed.slice(0, MAX_FAILURE_LOGS).map((job) => getLog(server, version, fullName, job.id).catch(() => null))) : []
+  ])
+  return { run, branch, jobs: failed.map(({ name }, at) => ({ name, log: logs[at] ?? null })) }
+}
+
+async function readPullBranch(server: Server, fullName: string, number: number): Promise<string | null> {
+  const { data } = await request(server, 'GET', `${repoPath(fullName)}/pulls/${number}`)
+  const { head } = data as RawPull
+  return head?.repo?.full_name?.toLowerCase() === fullName.toLowerCase() ? (head?.ref ?? null) : null
 }
 
 /** Runs all of it again, or one job and those that need it. */

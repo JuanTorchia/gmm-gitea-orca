@@ -16,7 +16,7 @@ import {
   type Result,
   type Scope
 } from './protocol'
-import { loadRunners, reloadRuns } from './runs'
+import { loadRunners, reloadRuns, runNotice } from './runs'
 import { buildPrompt, workspaceName } from './start'
 
 export type Tab = 'repo' | 'mine' | 'actions'
@@ -24,6 +24,16 @@ export type Screen = 'list' | 'issue' | 'run' | 'start' | 'servers'
 export type Listing = { issues: Issue[]; total: number | null; nextPage: number | null; loading: boolean; error: string | null }
 export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | null; error: string | null }
 export type StartForm = {
+  /** What the workspace is for, by `issueKey` or `runKey`. */
+  key: string
+  fullName: string
+  subject: string
+  back: Screen
+  /** The branch to start from, or null for the project's default. */
+  branch: string | null
+  /** The focused workspace, when it is already on `branch`: an agent can work there. */
+  here: string | null
+  useHere: boolean
   projects: ProjectOption[] | null
   projectId: string | null
   name: string
@@ -267,53 +277,66 @@ export const updateStart = (change: Partial<StartForm>): void => update(startFor
 export async function prepareStart(): Promise<void> {
   const target = read(opened)
   if (!target?.detail) return
-  set(startForm, {
-    projects: null,
-    projectId: null,
+  await openStart(target.instanceId, {
+    key: keyOf(target),
+    fullName: target.issue.repo,
+    subject: `#${target.issue.number} ${target.issue.title}`,
+    back: 'issue',
+    branch: null,
     name: workspaceName(target.detail),
-    prompt: buildPrompt(target.detail),
-    busy: false,
-    error: null
+    prompt: buildPrompt(target.detail)
   })
+}
+
+type StartSubject = Pick<StartForm, 'key' | 'fullName' | 'subject' | 'back' | 'branch' | 'name' | 'prompt'>
+
+export async function openStart(instanceId: string, subject: StartSubject): Promise<void> {
+  const here = subject.branch !== null && subject.branch === focusedBranch() ? workspaceId : null
+  set(startForm, { ...subject, here, useHere: here !== null && read(agent) !== 'none', projects: null, projectId: null, busy: false, error: null })
   set(screen, 'start')
-  const answer = await ask(plugin.request('projects.list', { instanceId: target.instanceId, fullName: target.issue.repo }, { timeoutMs: START_TIMEOUT_MS }))
-  if (!isOpened(target)) return
+  const answer = await ask(plugin.request('projects.list', { instanceId, fullName: subject.fullName }, { timeoutMs: START_TIMEOUT_MS }))
+  if (read(startForm)?.key !== subject.key) return
   if (!answer.ok) return updateStart({ projects: [], error: answer.error })
-  updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.matches)?.id ?? null })
+  updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.remote !== null)?.id ?? null })
 }
 
 export async function startWorkspace(): Promise<void> {
-  const target = read(opened)
   const form = read(startForm)
-  const project = form?.projects?.find((entry) => entry.id === form.projectId)
-  if (!target || !form || !project || form.busy) return
-  updateStart({ busy: true, error: null })
-  const answer = await ask(
-    plugin.request(
+  if (!form || form.busy) return
+  const chosen = read(agent) === 'none' ? null : read(agent)
+  const project = form.projects?.find((entry) => entry.id === form.projectId)
+  let request: Promise<Result<unknown>>
+  if (form.useHere && form.here && chosen) {
+    request = plugin.request('agent.start', { workspaceId: form.here, agent: chosen, prompt: form.prompt }, { timeoutMs: START_TIMEOUT_MS })
+  } else if (project) {
+    request = plugin.request(
       'workspace.start',
       {
-        issueKey: keyOf(target),
+        key: form.key,
         projectId: project.id,
         hostId: project.hostId,
         name: form.name.trim(),
-        agent: read(agent) === 'none' ? null : read(agent),
+        // Orca fetches a remote branch before it starts from it.
+        base: form.branch && project.remote ? `${project.remote}/${form.branch}` : null,
+        agent: chosen,
         prompt: form.prompt
       },
       { timeoutMs: START_TIMEOUT_MS }
     )
-  )
-  if (!isOpened(target)) return
+  } else return
+  updateStart({ busy: true, error: null })
+  const answer = await ask(request)
+  if (read(startForm)?.key !== form.key) return
   if (!answer.ok) return updateStart({ busy: false, error: answer.error })
   set(startForm, null)
-  set(issueNotice, { tone: 'success', text: `Workspace ${answer.value.name} started.` })
-  set(screen, 'issue')
+  const notice = { tone: 'success' as const, text: form.useHere ? 'Agent started in this workspace.' : `Workspace ${form.name.trim()} started.` }
+  set(form.back === 'run' ? runNotice : issueNotice, notice)
+  set(screen, form.back)
 }
 
-export async function openWorkspace(): Promise<void> {
-  const target = read(opened)
-  if (!target) return
-  const answer = await ask(plugin.request('workspace.open', { issueKey: keyOf(target) }))
-  if (!answer.ok) set(issueNotice, { tone: 'danger', text: answer.error })
+export async function openWorkspace(key: string): Promise<void> {
+  const answer = await ask(plugin.request('workspace.open', { key }))
+  if (!answer.ok) set(read(screen) === 'run' ? runNotice : issueNotice, { tone: 'danger', text: answer.error })
 }
 
 /** `url` fills the form for a server the person is about to connect. */

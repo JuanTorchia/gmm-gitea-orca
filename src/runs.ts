@@ -1,7 +1,8 @@
 // The Actions part of the panel's state.
 import { atom, plugin, read, set, update } from 'orca'
-import type { JobList, JobLog, Pull, RepoRef, Result, Run, Runner } from './protocol'
-import { ask, focusedBranch, repo, screen } from './state'
+import { type JobList, type JobLog, type Pull, type RepoRef, type Result, type Run, runKey, type Runner } from './protocol'
+import { buildFixPrompt, fixName } from './start'
+import { ask, focusedBranch, openStart, repo, screen } from './state'
 
 export type RunListing = { runs: Run[]; pull: Pull | null; nextPage: number | null; loading: boolean; error: string | null }
 export type OpenedRun = RepoRef & { run: Run; jobs: JobList | null; error: string | null }
@@ -112,6 +113,29 @@ export async function toggleLog(jobId: number): Promise<void> {
   set(openedLog, asked)
   const answer = await ask(plugin.request('job.log', { instanceId: target.instanceId, fullName: target.fullName, jobId }))
   if (read(openedLog) === asked) set(openedLog, answer.ok ? { ...asked, log: answer.value } : { ...asked, error: answer.error })
+}
+
+export const keyOfRun = ({ instanceId, fullName, run }: OpenedRun): string => runKey(instanceId, fullName, run)
+
+/** Collects what failed, and offers to start an agent with it. */
+export async function prepareFix(): Promise<void> {
+  const target = read(openedRun)
+  if (!target || read(runBusy)) return
+  set(runBusy, true)
+  set(runNotice, null)
+  const answer = await ask(plugin.request('run.failure', refOf(target), { timeoutMs: 60_000 }))
+  set(runBusy, false)
+  if (!isOpenedRun(target) || read(screen) !== 'run') return
+  if (!answer.ok) return set(runNotice, { tone: 'danger', text: answer.error })
+  await openStart(target.instanceId, {
+    key: keyOfRun(target),
+    fullName: target.fullName,
+    subject: `${target.run.workflow} #${target.run.number} ${target.run.title}`,
+    back: 'run',
+    branch: answer.value.branch,
+    name: fixName(target.run),
+    prompt: buildFixPrompt(target.fullName, answer.value)
+  })
 }
 
 async function changeRun(change: (target: OpenedRun) => Promise<Result<null>>, done: string): Promise<void> {
