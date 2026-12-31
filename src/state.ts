@@ -201,6 +201,8 @@ export function updateState<K extends keyof State>(key: K, updater: (previous: S
 }
 
 export async function loadPersisted(): Promise<void> {
+  const legacyAnswer = await ask(orca.plugin.request('state.legacy'))
+  const legacy = legacyAnswer.ok ? legacyAnswer.value : {}
   const values = await Promise.all(
     PERSISTED.map(async (entry) => {
       for (const key of [entry.key, ...(entry.legacy ?? []), `plugin/${entry.key}`]) {
@@ -209,6 +211,12 @@ export async function loadPersisted(): Promise<void> {
         const value =
           typeof raw === 'object' && raw !== null && !Array.isArray(raw) && 'version' in raw && 'value' in raw ? raw.value : raw
         return [entry.field, value] as const
+      }
+      for (const key of [entry.key, ...(entry.legacy ?? [])]) {
+        if (Object.hasOwn(legacy, key)) {
+          const value = legacy[key]
+          if (value !== null && value !== undefined) return [entry.field, value] as const
+        }
       }
       return [entry.field, null] as const
     })

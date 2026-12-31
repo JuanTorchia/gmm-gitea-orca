@@ -198,6 +198,7 @@ declare module 'orca' {
     'mirrors.list': { input: RepoRef; output: Result<Mirror[] | null> }
     'projects.list': { input: RepoRef; output: Result<ProjectOption[]> }
     'links.list': { output: Result<Links> }
+    'state.legacy': { output: Result<Record<string, string | boolean | null>> }
     'workspace.start': { input: StartInput; output: Result<WorkspaceLink> }
     'workspace.open': { input: { key: string }; output: Result<null> }
     'agent.start': { input: AgentInput; output: Result<null> }

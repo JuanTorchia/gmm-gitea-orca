@@ -249,3 +249,14 @@ test('reads saved choices from the old atom keys and persists the new names', as
   await Promise.resolve()
   assert.equal(storage.get('runsFailed'), true)
 })
+
+test('uses the choices the worker reads from the components panel state', async () => {
+  answer = (name) => {
+    assert.equal(name, 'state.legacy')
+    return ok({ tab: 'actions', agent: 'codex', runsFailed: true })
+  }
+  await loadPersisted()
+  assert.equal(state.tab, 'actions')
+  assert.equal(state.agent, 'codex')
+  assert.equal(state.failedOnly, true)
+})

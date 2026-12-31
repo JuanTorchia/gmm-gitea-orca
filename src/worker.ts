@@ -1,5 +1,7 @@
 // Everything with access: the servers, the tokens, Git and Orca's workspaces. Panels only ask.
 import { execFile } from 'node:child_process'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as actions from './actions'
 import * as gitea from './gitea'
@@ -17,6 +19,40 @@ const VERSION_TTL_MS = 10 * 60_000
 
 const tokenKey = (id: string) => `token.${id}`
 const headersKey = (id: string) => `headers.${id}`
+const LEGACY_KEYS = ['tab', 'issueState', 'assignedToMe', 'mineInstance', 'scope', 'agent', 'runsThisBranch', 'runsFailed'] as const
+
+/** The components panel kept these in panel-state.json; read them once so an update keeps them. */
+async function legacyChoices(): Promise<Record<string, string | boolean | null>> {
+  const userData = process.env.ORCA_USER_DATA_PATH
+  if (!userData) return {}
+  const root = join(userData, 'plugins-data')
+  const folders = (await readdir(root, { withFileTypes: true }).catch(() => []))
+    .filter((entry) => entry.isDirectory() && entry.name.endsWith('.gmm-gitea'))
+    .map((entry) => entry.name)
+    .sort((one, other) => one.localeCompare(other))
+  const choices: Record<string, string | boolean | null> = {}
+  for (const folder of folders) {
+    const text = await readFile(join(root, folder, 'panel-state.json'), 'utf8').catch(() => null)
+    if (!text) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      continue
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
+    for (const [stored, entry] of Object.entries(parsed)) {
+      if (!stored.startsWith('plugin/')) continue
+      const key = stored.slice('plugin/'.length)
+      const known = LEGACY_KEYS.find((candidate) => candidate === key)
+      if (!known) continue
+      if (typeof entry !== 'object' || entry === null || !('value' in entry)) continue
+      const value = entry.value
+      if (typeof value === 'string' || typeof value === 'boolean' || value === null) choices[known] = value
+    }
+  }
+  return choices
+}
 
 /** Never rejects: a folder without Git, or one that is gone, has no remotes. */
 function readRemotes(path: string): Promise<Remote[]> {
@@ -329,6 +365,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('mirrors.list', ({ instanceId, fullName }) => settle(async () => listMirrors((await open(instanceId)).server, fullName)))
   orca.panels.handle('projects.list', ({ instanceId, fullName }) => settle(() => projects(instanceId, fullName)))
   orca.panels.handle('links.list', () => settle(links))
+  orca.panels.handle('state.legacy', () => settle(legacyChoices))
   orca.panels.handle('workspace.start', (input) => settle(() => start(input)))
   orca.panels.handle('agent.start', (input) => settle(() => startAgent(input)))
   orca.panels.handle('workspace.open', ({ key }) => settle(() => openWorkspace(key)))

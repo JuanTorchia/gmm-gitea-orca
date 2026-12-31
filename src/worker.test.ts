@@ -1,6 +1,6 @@
 // The worker against a real HTTP server and real Git repositories; only Orca's host is a stand-in.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -336,6 +336,29 @@ test('continues at the first unread page when every issue read so far is exclude
   const page = value(await worker.request('issues.list', query(instance.id, { excludedLabels: ['bug'] })))
   assert.equal(seen.length, 10)
   assert.deepEqual([page.issues, page.total, page.nextPage], [[], null, 11])
+})
+
+test('reads the choices the components panel persisted', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'gmm-legacy-'))
+  folders.push(root)
+  mkdirSync(join(root, 'plugins-data', 'local.gmm-gitea'), { recursive: true })
+  writeFileSync(
+    join(root, 'plugins-data', 'local.gmm-gitea', 'panel-state.json'),
+    JSON.stringify({
+      'plugin/tab': { version: 1, value: 'mine' },
+      'plugin/runsThisBranch': { version: 1, value: false },
+      'plugin/unknown': { version: 1, value: 'ignored' }
+    })
+  )
+  const previous = process.env.ORCA_USER_DATA_PATH
+  process.env.ORCA_USER_DATA_PATH = root
+  try {
+    const worker = await boot()
+    assert.deepEqual(value(await worker.request('state.legacy')), { tab: 'mine', runsThisBranch: false })
+  } finally {
+    if (previous === undefined) delete process.env.ORCA_USER_DATA_PATH
+    else process.env.ORCA_USER_DATA_PATH = previous
+  }
 })
 
 test('lists my issues across repositories, page by page', async () => {
