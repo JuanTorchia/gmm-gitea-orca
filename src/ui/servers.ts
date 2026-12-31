@@ -36,7 +36,7 @@ function accessHeaders(url: string): HTMLElement {
   }
   return el(
     'details',
-    { className: 'card' },
+    { className: 'card', detailsKey: 'access-headers' },
     el('summary', {}, 'Access headers'),
     el(
       'div',
@@ -57,9 +57,10 @@ function accessHeaders(url: string): HTMLElement {
               button('Replace', {
                 size: 'xs',
                 variant: 'outline',
+                focusKey: 'headers-replace',
                 onclick: () => setState('headerRows', saved.map((name) => ({ name, value: '' })))
               }),
-              button('Remove', { size: 'xs', variant: 'ghost', onclick: () => setState('headerRows', []) })
+              button('Remove', { size: 'xs', variant: 'ghost', focusKey: 'headers-remove', onclick: () => setState('headerRows', []) })
             )
           )
         : null,
@@ -76,12 +77,14 @@ function accessHeaders(url: string): HTMLElement {
             inputField({
               label: `Header ${index + 1}`,
               value: row.name,
+              focusKey: `header-name:${index}`,
               onChange: (name) => change(index, { name })
             }),
             button(`Remove header ${index + 1}`, {
               size: 'xs',
               variant: 'ghost',
               title: `Remove header ${index + 1}`,
+              focusKey: `header-remove:${index}`,
               onclick: () =>
                 setState(
                   'headerRows',
@@ -95,6 +98,7 @@ function accessHeaders(url: string): HTMLElement {
             type: 'password',
             placeholder: 'Its value',
             value: row.value,
+            focusKey: `header-value:${index}`,
             onChange: (value) => change(index, { value })
           })
         )
@@ -108,11 +112,13 @@ function accessHeaders(url: string): HTMLElement {
               : button('Cloudflare Access', {
                   size: 'xs',
                   variant: 'outline',
+                  focusKey: 'headers-cloudflare',
                   onclick: () => setState('headerRows', CLOUDFLARE_ACCESS)
                 }),
             button('Add a header', {
               size: 'xs',
               variant: 'ghost',
+              focusKey: 'headers-add',
               onclick: () => setState('headerRows', [...(state.headerRows ?? []), { name: '', value: '' }])
             })
           )
@@ -174,17 +180,41 @@ function serverBlock(instance: Instance): HTMLElement {
 
 export function ServersView(): HTMLElement {
   const url = state.serverUrl
-  const page = tokenPage(url)
   const saved = savedInstance(url)
   const connectButton = button(state.connecting ? 'Connecting…' : 'Connect', {
     variant: 'primary',
+    focusKey: 'connect',
     disabled: state.connecting || url.trim() === '',
     onclick: () => void connect()
   })
+  const warningSlot = el('div')
+  const linkSlot = el('div')
+  const tokenField = inputField({
+    label: 'Access token',
+    type: 'password',
+    placeholder: saved?.login ? 'Saved. Leave it empty to keep it' : 'Optional for public repositories',
+    value: state.token,
+    focusKey: 'token',
+    onChange: (value) => setState('token', value, false),
+    onSubmit: () => void connect()
+  })
+  const tokenInput = tokenField.querySelector('input')
+  const updateUrlHints = (value: string) => {
+    warningSlot.replaceChildren(
+      ...(isInsecure(value)
+        ? [el('span', { className: 'hint error' }, 'With http:// the token and the access headers travel unencrypted. Use it only on a network you trust.')]
+        : [])
+    )
+    const page = tokenPage(value)
+    linkSlot.replaceChildren(...(page ? [link('Create a token', page)] : []))
+    const saved = savedInstance(value)
+    if (tokenInput) tokenInput.placeholder = saved?.login ? 'Saved. Leave it empty to keep it' : 'Optional for public repositories'
+  }
+  updateUrlHints(url)
   return el(
     'div',
     { className: 'stack' },
-    el('div', { className: 'row' }, button('← Back', { size: 'sm', variant: 'ghost', onclick: () => setState('screen', 'list') })),
+    el('div', { className: 'row' }, button('← Back', { size: 'sm', variant: 'ghost', focusKey: 'back', onclick: () => setState('screen', 'list') })),
     el('h2', {}, 'Servers'),
     ...(state.instances ?? []).map((instance) => serverBlock(instance)),
     separator(),
@@ -193,31 +223,24 @@ export function ServersView(): HTMLElement {
       label: 'Server URL',
       placeholder: 'https://git.example.com',
       value: url,
+      focusKey: 'server-url',
       onChange: (value) => {
         setState('serverUrl', value, false)
         connectButton.disabled = state.connecting || value.trim() === ''
+        updateUrlHints(value)
       }
     }),
-    isInsecure(url)
-      ? el('span', { className: 'hint error' }, 'With http:// the token and the access headers travel unencrypted. Use it only on a network you trust.')
-      : null,
+    warningSlot,
     el(
       'div',
       { className: 'stack tight' },
-      inputField({
-        label: 'Access token',
-        type: 'password',
-        placeholder: saved?.login ? 'Saved. Leave it empty to keep it' : 'Optional for public repositories',
-        value: state.token,
-        onChange: (value) => setState('token', value, false),
-        onSubmit: () => void connect()
-      }),
+      tokenField,
       el(
         'span',
         { className: 'hint' },
         "Permissions: issue (read and write), repository (read), user (read). Add organization (read) to filter by an organization's labels. Leave it empty to read public repositories only."
       ),
-      page ? link('Create a token', page) : null
+      linkSlot
     ),
     accessHeaders(url),
     state.connectError ? callout('danger', 'Not connected', state.connectError) : null,

@@ -18,6 +18,10 @@ export type ElProps = {
   rows?: number
   disabled?: boolean
   checked?: boolean
+  open?: boolean
+  focusKey?: string
+  scrollKey?: string
+  detailsKey?: string
   href?: string
   onclick?: (event: MouseEvent) => void
   oninput?: (event: Event) => void
@@ -40,6 +44,10 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps
   if (props.rows !== undefined) node.setAttribute('rows', String(props.rows))
   if (props.disabled) (node as HTMLButtonElement).disabled = true
   if (props.checked) (node as HTMLInputElement).checked = true
+  if (props.open) (node as HTMLDetailsElement).open = true
+  if (props.focusKey) node.setAttribute('data-focus-key', props.focusKey)
+  if (props.scrollKey) node.setAttribute('data-scroll-key', props.scrollKey)
+  if (props.detailsKey) node.setAttribute('data-details-key', props.detailsKey)
   if (props.href) node.setAttribute('href', props.href)
   if (props.onclick) node.addEventListener('click', props.onclick as EventListener)
   if (props.oninput) node.addEventListener('input', props.oninput)
@@ -52,12 +60,24 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps
   return node
 }
 
+/** Focuses the element carrying this key after a redraw, when it is still in the DOM. */
+export function focusByKey(key: string): boolean {
+  for (const node of document.querySelectorAll<HTMLElement>('[data-focus-key]')) {
+    if (node.dataset.focusKey === key) {
+      node.focus({ preventScroll: true })
+      return true
+    }
+  }
+  return false
+}
+
 type ButtonOptions = {
   variant?: 'primary' | 'outline' | 'ghost' | 'danger'
   size?: 'xs' | 'sm'
   disabled?: boolean
   title?: string
   className?: string
+  focusKey?: string
   onclick?: (event: MouseEvent) => void
 }
 
@@ -69,6 +89,7 @@ export function button(text: string, options: ButtonOptions = {}): HTMLButtonEle
       className: `btn ${options.variant ?? 'outline'} ${options.size ?? ''} ${options.className ?? ''}`.replace(/\s+/g, ' ').trim(),
       disabled: options.disabled,
       title: options.title,
+      focusKey: options.focusKey,
       onclick: options.onclick
     },
     text
@@ -84,6 +105,7 @@ type FieldOptions = {
   placeholder?: string
   maxLength?: number
   disabled?: boolean
+  focusKey?: string
   onSubmit?: () => void
 }
 
@@ -94,6 +116,7 @@ export function inputField(options: FieldOptions): HTMLElement {
     placeholder: options.placeholder,
     maxLength: options.maxLength,
     disabled: options.disabled,
+    focusKey: options.focusKey,
     oninput: (event) => options.onChange((event.target as HTMLInputElement).value),
     onkeydown: (event) => {
       if (event.key === 'Enter' && !event.isComposing && options.onSubmit) {
@@ -105,7 +128,7 @@ export function inputField(options: FieldOptions): HTMLElement {
   return el(
     'label',
     { className: 'field' },
-    options.labelHidden ? null : el('span', {}, options.label),
+    el('span', { className: options.labelHidden ? 'sr-only' : undefined }, options.label),
     input
   )
 }
@@ -117,6 +140,7 @@ type TextareaOptions = {
   rows?: number
   placeholder?: string
   disabled?: boolean
+  focusKey?: string
   onSubmit?: () => void
 }
 
@@ -130,6 +154,7 @@ export function textareaField(options: TextareaOptions): HTMLElement {
       rows: options.rows ?? 4,
       placeholder: options.placeholder,
       disabled: options.disabled,
+      focusKey: options.focusKey,
       oninput: (event) => options.onChange((event.target as HTMLTextAreaElement).value),
       onkeydown: (event) => {
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && options.onSubmit) {
@@ -148,6 +173,7 @@ type SelectOptions = {
   placeholder?: string
   options: readonly { value: string; label: string; disabled?: boolean }[]
   disabled?: boolean
+  focusKey?: string
   onChange: (value: string) => void
 }
 
@@ -155,6 +181,7 @@ export function selectField(options: SelectOptions): HTMLElement {
   const select = el('select', {
     value: options.value ?? '',
     disabled: options.disabled,
+    focusKey: options.focusKey,
     onchange: (event) => {
       const value = (event.target as HTMLSelectElement).value
       if (value !== '') options.onChange(value)
@@ -171,7 +198,7 @@ export function selectField(options: SelectOptions): HTMLElement {
     if (entry.disabled) item.disabled = true
     select.append(item)
   }
-  return el('label', { className: 'field' }, options.labelHidden ? null : el('span', {}, options.label), select)
+  return el('label', { className: 'field' }, el('span', { className: options.labelHidden ? 'sr-only' : undefined }, options.label), select)
 }
 
 type CheckboxOptions = {
@@ -179,6 +206,7 @@ type CheckboxOptions = {
   description?: string
   checked: boolean
   disabled?: boolean
+  focusKey?: string
   onChange: (checked: boolean) => void
 }
 
@@ -187,6 +215,7 @@ export function checkboxField(options: CheckboxOptions): HTMLElement {
     type: 'checkbox',
     checked: options.checked,
     disabled: options.disabled,
+    focusKey: options.focusKey,
     onchange: (event) => options.onChange((event.target as HTMLInputElement).checked)
   })
   return el(

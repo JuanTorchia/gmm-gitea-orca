@@ -11,5 +11,6 @@ test('normalizes label colours, and ignores ones that are not hex', () => {
 test('uses the label colour as the fill, with text that stays readable', () => {
   assert.deepEqual(labelChipColors('#fbca04'), { background: '#fbca04', text: '#1b1c1d' })
   assert.deepEqual(labelChipColors('1d76db'), { background: '#1d76db', text: '#fff' })
+  assert.deepEqual(labelChipColors('#ee9900'), { background: '#ee9900', text: '#1b1c1d' })
   assert.equal(labelChipColors(null), null)
 })

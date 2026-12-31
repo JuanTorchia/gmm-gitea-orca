@@ -110,6 +110,7 @@ function filters(branch: string | null): HTMLElement {
           button(`${state.thisBranchOnly ? '✓ ' : ''}This branch`, {
             size: 'xs',
             variant: state.thisBranchOnly ? 'outline' : 'ghost',
+            focusKey: 'runs-this-branch',
             title: branch,
             onclick: () => {
               setState('thisBranchOnly', true)
@@ -119,6 +120,7 @@ function filters(branch: string | null): HTMLElement {
           button(`${state.thisBranchOnly ? '' : '✓ '}All branches`, {
             size: 'xs',
             variant: state.thisBranchOnly ? 'ghost' : 'outline',
+            focusKey: 'runs-all-branches',
             onclick: () => {
               setState('thisBranchOnly', false)
               void reloadRuns()
@@ -129,6 +131,7 @@ function filters(branch: string | null): HTMLElement {
     checkboxField({
       label: 'Failed only',
       checked: state.failedOnly,
+      focusKey: 'runs-failed-only',
       onChange: (checked) => {
         setState('failedOnly', checked)
         void reloadRuns()
@@ -176,7 +179,7 @@ function runs(branch: string | null): HTMLElement {
       el(
         'div',
         { className: 'row' },
-        button(loading ? 'Loading…' : 'Load more', { size: 'sm', variant: 'outline', disabled: loading, onclick: () => void loadMoreRuns() })
+        button(loading ? 'Loading…' : 'Load more', { size: 'sm', variant: 'outline', focusKey: 'runs-load-more', disabled: loading, onclick: () => void loadMoreRuns() })
       )
     )
   }
@@ -240,6 +243,7 @@ function jobCard(job: Job, list: JobList, canChange: boolean): HTMLElement {
                 size: 'xs',
                 variant: 'outline',
                 title: `The log of ${job.name}`,
+                focusKey: `job-log:${job.id}`,
                 onclick: () => void toggleLog(job.id)
               })
             : null,
@@ -248,6 +252,7 @@ function jobCard(job: Job, list: JobList, canChange: boolean): HTMLElement {
                 size: 'xs',
                 variant: 'ghost',
                 title: `Run ${job.name} again`,
+                focusKey: `job-rerun:${job.id}`,
                 disabled: state.runBusy,
                 onclick: () => void rerun(job.id)
               })
@@ -288,8 +293,8 @@ export function RunView(): HTMLElement {
     el(
       'div',
       { className: 'row between' },
-      button('← Actions', { size: 'sm', variant: 'ghost', onclick: () => setState('screen', 'list') }),
-      button('Refresh', { size: 'sm', variant: 'ghost', onclick: () => void refreshRun() })
+      button('← Actions', { size: 'sm', variant: 'ghost', focusKey: 'back', onclick: () => setState('screen', 'list') }),
+      button('Refresh', { size: 'sm', variant: 'ghost', focusKey: 'run-refresh', onclick: () => void refreshRun() })
     ),
     el(
       'div',
@@ -313,16 +318,16 @@ export function RunView(): HTMLElement {
       'div',
       { className: 'row wrap' },
       started
-        ? button('Open workspace', { variant: 'primary', onclick: () => void openWorkspace(keyOfRun(target)) })
+        ? button('Open workspace', { variant: 'primary', focusKey: 'open-workspace', onclick: () => void openWorkspace(keyOfRun(target)) })
         : run.status === 'failure'
-          ? button('Fix with an agent', { variant: 'primary', disabled: state.runBusy, onclick: () => void prepareFix() })
+          ? button('Fix with an agent', { variant: 'primary', focusKey: 'fix-run', disabled: state.runBusy, onclick: () => void prepareFix() })
           : null,
       change && canChange
         ? active
-          ? button('Cancel run', { variant: 'outline', className: 'danger', disabled: state.runBusy, onclick: () => void cancelRun() })
-          : button('Run again', { variant: 'outline', disabled: state.runBusy, onclick: () => void rerun(null) })
+          ? button('Cancel run', { variant: 'outline', className: 'danger', focusKey: 'cancel-run', disabled: state.runBusy, onclick: () => void cancelRun() })
+          : button('Run again', { variant: 'outline', focusKey: 'rerun-run', disabled: state.runBusy, onclick: () => void rerun(null) })
         : null,
-      button('Open in browser', { variant: 'outline', onclick: () => void orca.shell?.openExternal(run.url) })
+      button('Open in browser', { variant: 'outline', focusKey: 'open-browser', onclick: () => void orca.shell?.openExternal(run.url) })
     ),
     change && !canChange && instance?.login
       ? el('span', { className: 'hint' }, `To ${active ? 'cancel it' : 'run it again'} from here, allow changes for ${instance.label} under Servers.`)

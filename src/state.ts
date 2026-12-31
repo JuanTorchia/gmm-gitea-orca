@@ -173,13 +173,23 @@ function notify(): void {
   })
 }
 
-const PERSISTED = ['tab', 'issueState', 'assignedToMe', 'mineInstanceId', 'scope', 'agent', 'thisBranchOnly', 'failedOnly'] as const
+const PERSISTED: readonly { field: keyof State; key: string; legacy?: readonly string[] }[] = [
+  { field: 'tab', key: 'tab' },
+  { field: 'issueState', key: 'issueState' },
+  { field: 'assignedToMe', key: 'assignedToMe' },
+  { field: 'mineInstanceId', key: 'mineInstance', legacy: ['mineInstanceId'] },
+  { field: 'scope', key: 'scope' },
+  { field: 'agent', key: 'agent' },
+  { field: 'thisBranchOnly', key: 'runsThisBranch', legacy: ['thisBranchOnly'] },
+  { field: 'failedOnly', key: 'runsFailed', legacy: ['failedOnly'] }
+]
 
 export function setState<K extends keyof State>(key: K, value: State[K], redraw = true): void {
   if (Object.is(state[key], value)) return
   state[key] = value
-  if ((PERSISTED as readonly string[]).includes(key)) {
-    void orca.storage.set(key, value as string | boolean | null).catch(() => undefined)
+  const stored = PERSISTED.find((entry) => entry.field === key)
+  if (stored) {
+    void orca.storage.set(stored.key, value as string | boolean | null).catch(() => undefined)
   }
   if (redraw) notify()
 }
@@ -192,11 +202,20 @@ export function updateState<K extends keyof State>(key: K, updater: (previous: S
 
 export async function loadPersisted(): Promise<void> {
   const values = await Promise.all(
-    PERSISTED.map(async (key) => [key, await orca.storage.get(key).catch(() => null)] as const)
+    PERSISTED.map(async (entry) => {
+      for (const key of [entry.key, ...(entry.legacy ?? []), `plugin/${entry.key}`]) {
+        const raw = await orca.storage.get(key).catch(() => null)
+        if (raw === null || raw === undefined) continue
+        const value =
+          typeof raw === 'object' && raw !== null && !Array.isArray(raw) && 'version' in raw && 'value' in raw ? raw.value : raw
+        return [entry.field, value] as const
+      }
+      return [entry.field, null] as const
+    })
   )
-  for (const [key, value] of values) {
-    if (value === null) continue
-    ;(state as Record<string, unknown>)[key] = value
+  for (const [field, value] of values) {
+    if (value === null || value === undefined) continue
+    ;(state as Record<string, unknown>)[field] = value
   }
 }
 

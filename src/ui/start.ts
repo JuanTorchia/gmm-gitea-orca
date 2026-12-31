@@ -30,6 +30,7 @@ export function StartView(): HTMLElement {
   const base = form.branch && projects?.find((project) => project.id === form.projectId)?.remote ? form.branch : null
   const startButton = button(form.busy ? 'Starting…' : 'Start', {
     variant: 'primary',
+    focusKey: 'start-submit',
     disabled: form.busy || !ready,
     onclick: () => void startWorkspace()
   })
@@ -49,6 +50,7 @@ export function StartView(): HTMLElement {
         el('input', {
           type: 'radio',
           name: 'where',
+          focusKey: `where:${value}`,
           checked: here ? value === 'here' : value === 'new',
           onchange: () => updateStart({ useHere: value === 'here' })
         }),
@@ -74,6 +76,7 @@ export function StartView(): HTMLElement {
               label: 'Project',
               placeholder: 'Choose a project',
               value: form.projectId ?? undefined,
+              focusKey: 'start-project',
               options: projects.slice(0, 500).map((project) => ({ value: project.id, label: project.name })),
               onChange: (projectId) => updateStart({ projectId })
             }),
@@ -97,6 +100,7 @@ export function StartView(): HTMLElement {
         label: 'Workspace name',
         value: form.name,
         maxLength: 80,
+        focusKey: 'start-name',
         onChange: (name) => {
           updateStart({ name }, false)
           startButton.disabled = form.busy || !(form.projectId !== null && name.trim() !== '')
@@ -110,6 +114,7 @@ export function StartView(): HTMLElement {
       label: 'Agent',
       placeholder: 'Choose an agent',
       value: here && !withAgent ? undefined : state.agent,
+      focusKey: 'start-agent',
       options: here ? AGENTS.filter((entry) => entry.value !== 'none') : AGENTS,
       onChange: (value) => setState('agent', value)
     })
@@ -123,6 +128,7 @@ export function StartView(): HTMLElement {
           label: 'Prompt',
           rows: 10,
           value: form.prompt,
+          focusKey: 'start-prompt',
           onChange: (prompt) => updateStart({ prompt }, false)
         }),
         el(
@@ -139,7 +145,7 @@ export function StartView(): HTMLElement {
       'div',
       { className: 'row' },
       startButton,
-      button('Cancel', { variant: 'ghost', disabled: form.busy, onclick: () => setState('screen', form.back) })
+      button('Cancel', { variant: 'ghost', focusKey: 'start-cancel', disabled: form.busy, onclick: () => setState('screen', form.back) })
     )
   )
   return el('div', { className: 'stack' }, ...parts)

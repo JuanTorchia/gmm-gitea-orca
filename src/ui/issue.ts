@@ -19,6 +19,13 @@ function reply(): HTMLElement {
   const target = state.opened
   if (!target) return el('div')
   const open = target.issue.state === 'open'
+  const submit = button('Comment', {
+    size: 'sm',
+    variant: 'outline',
+    focusKey: 'comment-submit',
+    disabled: state.issueBusy || state.comment.trim() === '',
+    onclick: () => void sendComment()
+  })
   return el(
     'div',
     { className: 'stack tight' },
@@ -26,21 +33,21 @@ function reply(): HTMLElement {
       label: 'Comment',
       rows: 3,
       value: state.comment,
-      onChange: (value) => setState('comment', value, false),
+      focusKey: 'comment',
+      onChange: (value) => {
+        setState('comment', value, false)
+        submit.disabled = state.issueBusy || value.trim() === ''
+      },
       onSubmit: () => void sendComment()
     }),
     el(
       'div',
       { className: 'row' },
-      button('Comment', {
-        size: 'sm',
-        variant: 'outline',
-        disabled: state.issueBusy || state.comment.trim() === '',
-        onclick: () => void sendComment()
-      }),
+      submit,
       button(open ? 'Close issue' : 'Reopen issue', {
         size: 'sm',
         variant: 'ghost',
+        focusKey: 'issue-state',
         disabled: state.issueBusy,
         onclick: () => void changeIssueState(open ? 'closed' : 'open')
       })
@@ -55,7 +62,7 @@ export function IssueView(): HTMLElement {
   const notice = state.issueNotice
   const started = state.links[keyOf(target)]
   const parts = [
-    el('div', { className: 'row' }, button('← Issues', { size: 'sm', variant: 'ghost', onclick: () => setState('screen', 'list') })),
+    el('div', { className: 'row' }, button('← Issues', { size: 'sm', variant: 'ghost', focusKey: 'back', onclick: () => setState('screen', 'list') })),
     el(
       'div',
       { className: 'stack tight' },
@@ -80,9 +87,9 @@ export function IssueView(): HTMLElement {
       'div',
       { className: 'row wrap' },
       started
-        ? button('Open workspace', { variant: 'primary', onclick: () => void openWorkspace(keyOf(target)) })
-        : button('Start workspace', { variant: 'primary', disabled: !detail, onclick: () => void prepareStart() }),
-      button('Open in browser', { variant: 'outline', onclick: () => void orca.shell?.openExternal(issue.url) })
+        ? button('Open workspace', { variant: 'primary', focusKey: 'open-workspace', onclick: () => void openWorkspace(keyOf(target)) })
+        : button('Start workspace', { variant: 'primary', focusKey: 'start-workspace', disabled: !detail, onclick: () => void prepareStart() }),
+      button('Open in browser', { variant: 'outline', focusKey: 'open-browser', onclick: () => void orca.shell?.openExternal(issue.url) })
     ),
     notice ? callout(notice.tone, null, notice.text) : null,
     error ? callout('danger', 'Could not load the issue', error) : null,
@@ -103,6 +110,7 @@ export function NewIssueView(): HTMLElement {
   const { title, body } = draftFor(ref)
   const create = button(state.draftBusy ? 'Creating…' : 'Create issue', {
     variant: 'primary',
+    focusKey: 'draft-create',
     disabled: state.draftBusy || title.trim() === '',
     onclick: () => void createIssue()
   })
@@ -119,6 +127,7 @@ export function NewIssueView(): HTMLElement {
       label: 'Title',
       value: title,
       maxLength: 255,
+      focusKey: 'draft-title',
       onChange: (value) => {
         updateDraft(ref, { title: value }, false)
         create.disabled = state.draftBusy || value.trim() === ''
@@ -129,6 +138,7 @@ export function NewIssueView(): HTMLElement {
       placeholder: 'Markdown',
       rows: 8,
       value: body,
+      focusKey: 'draft-body',
       onChange: (value) => updateDraft(ref, { body: value }, false),
       onSubmit: () => void createIssue()
     }),
@@ -137,7 +147,7 @@ export function NewIssueView(): HTMLElement {
       'div',
       { className: 'row' },
       create,
-      button('Cancel', { variant: 'ghost', disabled: state.draftBusy, onclick: () => setState('screen', 'list') })
+      button('Cancel', { variant: 'ghost', focusKey: 'draft-cancel', disabled: state.draftBusy, onclick: () => setState('screen', 'list') })
     )
   )
 }

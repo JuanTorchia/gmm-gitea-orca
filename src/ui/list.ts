@@ -37,6 +37,7 @@ function searchRow(filters: boolean): HTMLElement {
     value: state.search,
     type: 'search',
     placeholder: 'Search, then Enter',
+    focusKey: 'search',
     onChange: (value) => setState('search', value, false),
     onSubmit: () => void reload()
   })
@@ -45,9 +46,10 @@ function searchRow(filters: boolean): HTMLElement {
     { className: 'search-row' },
     input,
     filters
-      ? button(state.filtersOpen ? 'Hide filters' : 'Filter', {
+       ? button(state.filtersOpen ? 'Hide filters' : 'Filter', {
           variant: state.filtersOpen ? 'outline' : 'ghost',
           size: 'sm',
+          focusKey: 'filters-toggle',
           title: state.filtersOpen ? 'Hide filters' : 'Filter by label or milestone',
           onclick: () => setState('filtersOpen', !state.filtersOpen)
         })
@@ -60,9 +62,10 @@ function stateButtons(): HTMLElement {
     'div',
     { className: 'row' },
     ...(['open', 'closed'] as const).map((value) =>
-      button(`${state.issueState === value ? '✓ ' : ''}${value === 'open' ? 'Open' : 'Closed'}`, {
+       button(`${state.issueState === value ? '✓ ' : ''}${value === 'open' ? 'Open' : 'Closed'}`, {
         variant: state.issueState === value ? 'outline' : 'ghost',
         size: 'xs',
+        focusKey: `state:${value}`,
         onclick: () => {
           setState('issueState', value)
           void reload()
@@ -81,6 +84,7 @@ function labelToggle(label: Label, selected: boolean, onclick: () => void): HTML
       className: `label-toggle${colors ? '' : ' uncoloured'}`,
       title: label.name,
       ariaLabel: `${selected ? 'Remove' : 'Add'} label ${label.name}`,
+      focusKey: `label-toggle:${label.name}`,
       onclick
     },
     `${selected ? '✓ ' : ''}${label.name}`
@@ -113,7 +117,7 @@ function filtersPanel(): HTMLElement {
           el('span', { className: 'hint' }, 'Label'),
           el(
             'div',
-            { className: 'choices' },
+            { className: 'choices', scrollKey: 'label-choices' },
             ...allLabels
               .filter(({ name }) => !exclude.includes(name))
               .slice(0, 500)
@@ -128,7 +132,7 @@ function filtersPanel(): HTMLElement {
           el('span', { className: 'hint' }, 'Exclude label'),
           el(
             'div',
-            { className: 'choices' },
+            { className: 'choices', scrollKey: 'exclude-choices' },
             ...allLabels
               .filter(({ name }) => !include.includes(name))
               .slice(0, 500)
@@ -136,11 +140,12 @@ function filtersPanel(): HTMLElement {
           )
         )
       : null,
-    selectField({
+     selectField({
       label: 'Milestone',
       placeholder: milestones.length === 0 ? 'No milestones' : 'Any milestone',
       value: chosenMilestone ?? undefined,
       disabled: milestones.length === 0,
+      focusKey: 'milestone',
       options: milestoneOptions,
       onChange: (title) => {
         setState('milestone', title === ANY_MILESTONE ? null : title)
@@ -153,9 +158,9 @@ function filtersPanel(): HTMLElement {
 function activeFilters(): HTMLElement | null {
   if (state.labels.length === 0 && state.excludedLabels.length === 0 && state.milestone === null) return null
   const colors = new Map(state.facets.labels.map(({ name, color }) => [name, color]))
-  const chip = (name: string, text: string, title: string, onclick: () => void): HTMLElement => {
+  const chip = (name: string, text: string, title: string, onclick: () => void, focusKey: string): HTMLElement => {
     const fill = labelChipColors(colors.get(name) ?? null)
-    const node = button(`× ${text}`, { size: 'xs', variant: 'outline', title, onclick })
+    const node = button(`× ${text}`, { size: 'xs', variant: 'outline', title, focusKey, onclick })
     if (fill) {
       node.style.setProperty('--c', fill.background)
       node.style.setProperty('--ct', fill.text)
@@ -166,13 +171,14 @@ function activeFilters(): HTMLElement | null {
   return el(
     'div',
     { className: 'row wrap' },
-    ...state.labels.map((name) => chip(name, name, `Remove the label ${name}`, () => toggleLabel(name))),
-    ...state.excludedLabels.map((name) => chip(name, `Exclude ${name}`, `Stop excluding the label ${name}`, () => toggleExcludedLabel(name))),
+    ...state.labels.map((name) => chip(name, name, `Remove the label ${name}`, () => toggleLabel(name), `active-label:${name}`)),
+    ...state.excludedLabels.map((name) => chip(name, `Exclude ${name}`, `Stop excluding the label ${name}`, () => toggleExcludedLabel(name), `active-exclude:${name}`)),
     state.milestone
       ? button(`× ${state.milestone}`, {
           size: 'xs',
           variant: 'outline',
           title: `Remove the milestone ${state.milestone}`,
+          focusKey: 'active-milestone',
           onclick: () => {
             setState('milestone', null)
             void reload()
@@ -260,7 +266,7 @@ function issues(showRepo: boolean): HTMLElement | null {
         { className: 'pager' },
         el('span', { className: 'hint' }, total === null ? `${list.length} shown` : `${list.length} of ${total}`),
         nextPage
-          ? button(loading ? 'Loading…' : 'Load more', { size: 'sm', variant: 'outline', disabled: loading, onclick: () => void loadMore() })
+          ? button(loading ? 'Loading…' : 'Load more', { size: 'sm', variant: 'outline', focusKey: 'load-more', disabled: loading, onclick: () => void loadMore() })
           : null
       )
     )
@@ -300,6 +306,7 @@ export function RepoScreen(...children: Child[]): HTMLElement {
           label: 'Repository',
           labelHidden: true,
           value: index >= 0 ? String(index) : undefined,
+          focusKey: 'repo-select',
           options: found.repos.map((entry, at) => ({
             value: String(at),
             label: `${entry.fullName} · ${instanceById(entry.instanceId)?.label ?? ''} (${entry.remote})`
@@ -320,16 +327,17 @@ export function RepoView(): HTMLElement {
       { className: 'row wrap' },
       stateButtons(),
       instance?.login
-        ? checkboxField({
+       ? checkboxField({
             label: 'Assigned to me',
             checked: state.assignedToMe,
+            focusKey: 'assigned-to-me',
             onChange: (checked) => {
               setState('assignedToMe', checked)
               void reload()
             }
           })
         : null,
-      instance?.allowChanges ? button('New issue', { size: 'xs', variant: 'ghost', onclick: newIssue }) : null
+      instance?.allowChanges ? button('New issue', { size: 'xs', variant: 'ghost', focusKey: 'new-issue', onclick: newIssue }) : null
     ),
     state.filtersOpen ? filtersPanel() : null,
     activeFilters(),
@@ -355,6 +363,7 @@ export function MineView(): HTMLElement {
           label: 'Server',
           labelHidden: true,
           value: instance.id,
+          focusKey: 'mine-server',
           options: accounts.map((account) => ({ value: account.id, label: `${account.label} · ${account.login}` })),
           onChange: (id) => {
             setState('mineInstanceId', id)
@@ -366,6 +375,7 @@ export function MineView(): HTMLElement {
       label: 'Show',
       labelHidden: true,
       value: state.scope,
+      focusKey: 'scope',
       options: SCOPES,
       onChange: (value) => {
         setState('scope', value as Scope)
