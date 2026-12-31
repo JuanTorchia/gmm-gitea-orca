@@ -62,6 +62,7 @@ export const lookupError = atom<string | null>(null)
 export const repo = atom<RepoRef | null>(null)
 export const assignedToMe = atom('assignedToMe', false, { persist: 'plugin' })
 export const labels = atom<string[]>([])
+export const excludedLabels = atom<string[]>([])
 export const milestone = atom<string | null>(null)
 export const facets = atom<Facets>(NO_FACETS)
 export const filtersOpen = atom(false)
@@ -125,6 +126,7 @@ function currentQuery(page: number): IssueQuery | null {
     repo: ref.fullName,
     mine: read(assignedToMe) && Boolean(instanceById(ref.instanceId)?.login),
     labels: read(labels),
+    excludedLabels: read(excludedLabels),
     milestone: read(milestone)
   }
 }
@@ -191,6 +193,7 @@ export function chooseRepo(ref: RepoRef | null): void {
   const change = () => {
     set(repo, ref)
     set(labels, [])
+    set(excludedLabels, [])
     set(milestone, null)
   }
   if (read(tab) === 'repo') relist(change)
@@ -226,10 +229,16 @@ export function toggleLabel(name: string): void {
   void reload()
 }
 
+export function toggleExcludedLabel(name: string): void {
+  update(excludedLabels, (all) => (all.includes(name) ? all.filter((label) => label !== name) : [...all, name]))
+  void reload()
+}
+
 export function clearFilters(): void {
   set(search, '')
   set(assignedToMe, false)
   set(labels, [])
+  set(excludedLabels, [])
   set(milestone, null)
   void reload()
 }

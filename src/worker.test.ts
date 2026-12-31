@@ -283,6 +283,7 @@ const query = (instanceId: string, over: object = {}): IssueQuery => ({
   page: 1,
   mine: false,
   labels: [],
+  excludedLabels: [],
   milestone: null,
   ...over
 })
@@ -311,6 +312,19 @@ test('reads on when the server ignores a label it does not know', async () => {
   const page = value(await worker.request('issues.list', query(instance.id, { labels: ['customer'] })))
   assert.deepEqual(page.issues.map((issue) => issue.number), [1])
   assert.equal(page.nextPage, null)
+})
+
+test('leaves out issues with an excluded label, reading on across pages', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/acme/app/issues'] = ({ url: at }) =>
+    at.searchParams.get('page') === '1'
+      ? { body: [rawIssue(3, { labels: [{ name: 'bug' }] }), rawIssue(2)], headers: { 'X-Total-Count': '3', Link: `<${url}/x?page=2>; rel="next"` } }
+      : { body: [rawIssue(1, { labels: [{ name: 'feature' }] })], headers: { 'X-Total-Count': '3' } }
+  const page = value(await worker.request('issues.list', query(instance.id, { excludedLabels: ['bug'] })))
+  assert.deepEqual(page.issues.map((issue) => issue.number), [2, 1])
+  assert.equal(page.total, null)
+  assert.equal(page.nextPage, null)
+  assert.equal(seen[0].url.searchParams.get('labels'), null)
 })
 
 test('lists my issues across repositories, page by page', async () => {

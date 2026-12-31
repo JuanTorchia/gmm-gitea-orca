@@ -43,12 +43,24 @@ test('filters by state, assignee, label, milestone and text', async () => {
     state: 'closed',
     mine: true,
     labels: ['bug'],
+    excludedLabels: [],
     milestone: 'v1.2',
     search: 'coupon',
     page: 1
   })
   await view.press({ type: 'Button', text: 'bug' })
   assert.deepEqual(asked(view, 'issues.list').at(-1)?.labels, [])
+  await done(view)
+})
+
+test('excludes issues with a chosen label', async () => {
+  const view = await open()
+  await view.press({ type: 'IconButton', label: 'Filter by label or milestone' })
+  await view.select({ label: 'Exclude label' }, 'bug')
+  assert.deepEqual(asked(view, 'issues.list').at(-1)?.excludedLabels, ['bug'])
+  assert.ok(view.find({ text: 'Exclude bug' }))
+  await view.press({ type: 'Button', text: 'Exclude bug' })
+  assert.deepEqual(asked(view, 'issues.list').at(-1)?.excludedLabels, [])
   await done(view)
 })
 
