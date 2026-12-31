@@ -319,12 +319,23 @@ test('leaves out issues with an excluded label, reading on across pages', async 
   routes['GET /api/v1/repos/acme/app/issues'] = ({ url: at }) =>
     at.searchParams.get('page') === '1'
       ? { body: [rawIssue(3, { labels: [{ name: 'bug' }] }), rawIssue(2)], headers: { 'X-Total-Count': '3', Link: `<${url}/x?page=2>; rel="next"` } }
-      : { body: [rawIssue(1, { labels: [{ name: 'feature' }] })], headers: { 'X-Total-Count': '3' } }
+      : { body: [rawIssue(1, { labels: [{ name: 'feature' }] })], headers: { 'X-Total-Count': '3', Link: `<${url}/x?page=1>; rel="prev"` } }
   const page = value(await worker.request('issues.list', query(instance.id, { excludedLabels: ['bug'] })))
   assert.deepEqual(page.issues.map((issue) => issue.number), [2, 1])
   assert.equal(page.total, null)
   assert.equal(page.nextPage, null)
   assert.equal(seen[0].url.searchParams.get('labels'), null)
+})
+
+test('continues at the first unread page when every issue read so far is excluded', async () => {
+  const { worker, instance } = await connected()
+  routes['GET /api/v1/repos/acme/app/issues'] = () => ({
+    body: [rawIssue(1, { labels: [{ name: 'bug' }] })],
+    headers: { 'X-Total-Count': '400', Link: `<${url}/x>; rel="next"` }
+  })
+  const page = value(await worker.request('issues.list', query(instance.id, { excludedLabels: ['bug'] })))
+  assert.equal(seen.length, 10)
+  assert.deepEqual([page.issues, page.total, page.nextPage], [[], null, 11])
 })
 
 test('lists my issues across repositories, page by page', async () => {
