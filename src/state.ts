@@ -1,5 +1,4 @@
 // The panel's state and what changes it. The views read it and call these actions.
-import { atom, on, type PanelContext, plugin, read, set, update } from 'orca'
 import {
   type Facets,
   type Header,
@@ -14,16 +13,24 @@ import {
   type RepoLookup,
   type RepoRef,
   type Result,
-  type Scope
+  type Run,
+  type Runner,
+  type Scope,
+  type Mirror,
+  type JobList,
+  type JobLog,
+  type Pull,
+  runKey
 } from './protocol'
-import { loadSurroundings, reloadRuns, runNotice, watches } from './runs'
 import { isCheckout } from './remote'
 import { buildPrompt, workspaceName } from './start'
+import { loadSurroundings, reloadRuns } from './runs'
 
 export type Tab = 'repo' | 'mine' | 'actions'
 export type Screen = 'list' | 'issue' | 'new' | 'run' | 'start' | 'servers'
 export type Listing = { issues: Issue[]; total: number | null; nextPage: number | null; loading: boolean; error: string | null }
 export type Opened = { instanceId: string; issue: Issue; detail: IssueDetail | null; error: string | null }
+export type Notice = { tone: 'success' | 'danger'; text: string }
 export type StartForm = {
   /** What the workspace is for, by `issueKey` or `runKey`. */
   key: string
@@ -43,57 +50,155 @@ export type StartForm = {
   busy: boolean
   error: string | null
 }
+export type RunListing = { runs: Run[]; pull: Pull | null; nextPage: number | null; loading: boolean; error: string | null }
+export type OpenedRun = RepoRef & { run: Run; jobs: JobList | null; error: string | null }
+export type LogState = { jobId: number; log: JobLog | null; error: string | null }
 
 const EMPTY: Listing = { issues: [], total: null, nextPage: null, loading: true, error: null }
+const EMPTY_RUNS: RunListing = { runs: [], pull: null, nextPage: null, loading: true, error: null }
 const NO_FACETS: Facets = { labels: [], milestones: [] }
 const START_TIMEOUT_MS = 120_000
 
-export const instances = atom<Instance[] | null>(null)
-export const links = atom<Links>({})
-export const screen = atom<Screen>('screen', 'list')
+export type State = {
+  instances: Instance[] | null
+  links: Links
+  screen: Screen
+  tab: Tab
+  issueState: IssueState
+  search: string
+  listing: Listing
+  lookup: RepoLookup | null
+  lookupError: string | null
+  repo: RepoRef | null
+  assignedToMe: boolean
+  labels: string[]
+  excludedLabels: string[]
+  milestone: string | null
+  facets: Facets
+  filtersOpen: boolean
+  mineInstanceId: string | null
+  scope: Scope
+  opened: Opened | null
+  comment: string
+  issueBusy: boolean
+  issueNotice: Notice | null
+  drafts: Record<string, Draft>
+  draftRepo: RepoRef | null
+  draftBusy: boolean
+  draftError: string | null
+  startForm: StartForm | null
+  agent: string
+  serverUrl: string
+  token: string
+  headerRows: Header[] | null
+  connecting: boolean
+  connectError: string | null
+  confirmingDisconnect: string | null
+  runListing: RunListing
+  runners: Runner[]
+  mirrors: Mirror[]
+  watches: RepoRef[]
+  watchError: string | null
+  thisBranchOnly: boolean
+  failedOnly: boolean
+  openedRun: OpenedRun | null
+  openedLog: LogState | null
+  runBusy: boolean
+  runNotice: Notice | null
+}
 
-export const tab = atom<Tab>('tab', 'repo', { persist: 'plugin' })
-export const issueState = atom<IssueState>('issueState', 'open', { persist: 'plugin' })
-export const search = atom('')
-export const listing = atom<Listing>(EMPTY)
+export const state: State = {
+  instances: null,
+  links: {},
+  screen: 'list',
+  tab: 'repo',
+  issueState: 'open',
+  search: '',
+  listing: EMPTY,
+  lookup: null,
+  lookupError: null,
+  repo: null,
+  assignedToMe: false,
+  labels: [],
+  excludedLabels: [],
+  milestone: null,
+  facets: NO_FACETS,
+  filtersOpen: false,
+  mineInstanceId: null,
+  scope: 'assigned',
+  opened: null,
+  comment: '',
+  issueBusy: false,
+  issueNotice: null,
+  drafts: {},
+  draftRepo: null,
+  draftBusy: false,
+  draftError: null,
+  startForm: null,
+  agent: 'claude',
+  serverUrl: '',
+  token: '',
+  headerRows: null,
+  connecting: false,
+  connectError: null,
+  confirmingDisconnect: null,
+  runListing: EMPTY_RUNS,
+  runners: [],
+  mirrors: [],
+  watches: [],
+  watchError: null,
+  thisBranchOnly: true,
+  failedOnly: false,
+  openedRun: null,
+  openedLog: null,
+  runBusy: false,
+  runNotice: null
+}
 
-export const lookup = atom<RepoLookup | null>(null)
-export const lookupError = atom<string | null>(null)
-export const repo = atom<RepoRef | null>(null)
-export const assignedToMe = atom('assignedToMe', false, { persist: 'plugin' })
-export const labels = atom<string[]>([])
-export const excludedLabels = atom<string[]>([])
-export const milestone = atom<string | null>(null)
-export const facets = atom<Facets>(NO_FACETS)
-export const filtersOpen = atom(false)
+type Listener = () => void
+const listeners = new Set<Listener>()
+let scheduled = false
 
-export const mineInstanceId = atom<string | null>('mineInstance', null, { persist: 'plugin' })
-export const scope = atom<Scope>('scope', 'assigned', { persist: 'plugin' })
+export function subscribe(listener: Listener): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
 
-export const opened = atom<Opened | null>(null)
-export const comment = atom('')
-export const issueBusy = atom(false)
-export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
+function notify(): void {
+  if (scheduled) return
+  scheduled = true
+  queueMicrotask(() => {
+    scheduled = false
+    for (const listener of listeners) listener()
+  })
+}
 
-export type Draft = { title: string; body: string }
-const NO_DRAFT: Draft = { title: '', body: '' }
-/** What is being written for each repository, so that a draft never goes to another one. */
-const drafts = atom<Record<string, Draft>>({})
-/** The repository the open draft is for, whatever is focused meanwhile. */
-export const draftRepo = atom<RepoRef | null>(null)
-export const draftBusy = atom(false)
-export const draftError = atom<string | null>(null)
+const PERSISTED = ['tab', 'issueState', 'assignedToMe', 'mineInstanceId', 'scope', 'agent', 'thisBranchOnly', 'failedOnly'] as const
 
-export const startForm = atom<StartForm | null>(null)
-export const agent = atom('agent', 'claude', { persist: 'plugin' })
+export function setState<K extends keyof State>(key: K, value: State[K], redraw = true): void {
+  if (Object.is(state[key], value)) return
+  state[key] = value
+  if ((PERSISTED as readonly string[]).includes(key)) {
+    void orca.storage.set(key, value as string | boolean | null).catch(() => undefined)
+  }
+  if (redraw) notify()
+}
 
-export const serverUrl = atom('')
-export const token = atom('')
-/** The header rows being typed, or null to keep what is saved for that server. */
-export const headerRows = atom<Header[] | null>(null)
-export const connecting = atom(false)
-export const connectError = atom<string | null>(null)
-export const confirmingDisconnect = atom<string | null>(null)
+export function updateState<K extends keyof State>(key: K, updater: (previous: State[K]) => State[K], redraw = true): void {
+  const previous = state[key]
+  const next = updater(previous)
+  if (!Object.is(previous, next)) setState(key, next, redraw)
+}
+
+export async function loadPersisted(): Promise<void> {
+  const values = await Promise.all(
+    PERSISTED.map(async (key) => [key, await orca.storage.get(key).catch(() => null)] as const)
+  )
+  for (const [key, value] of values) {
+    if (value === null) continue
+    ;(state as Record<string, unknown>)[key] = value
+  }
+}
 
 /** The worker answers failures as values; a rejection here means that Orca could not run the request. */
 export async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
@@ -104,30 +209,30 @@ export async function ask<T>(request: Promise<Result<T>>): Promise<Result<T>> {
   }
 }
 
-export const signedIn = (): Instance[] => (read(instances) ?? []).filter((instance) => instance.login !== null)
-export const instanceById = (id: string): Instance | undefined => read(instances)?.find((instance) => instance.id === id)
+export const signedIn = (): Instance[] => (state.instances ?? []).filter((instance) => instance.login !== null)
+export const instanceById = (id: string): Instance | undefined => state.instances?.find((instance) => instance.id === id)
 /** The account whose issues "My issues" shows: the chosen one while it is connected, else the first. */
 export const mineInstance = (): Instance | undefined => {
   const all = signedIn()
-  return all.find((instance) => instance.id === read(mineInstanceId)) ?? all[0]
+  return all.find((instance) => instance.id === state.mineInstanceId) ?? all[0]
 }
 
 function currentQuery(page: number): IssueQuery | null {
-  const shared = { state: read(issueState), search: read(search).trim(), page }
-  if (read(tab) === 'mine') {
+  const shared = { state: state.issueState, search: state.search.trim(), page }
+  if (state.tab === 'mine') {
     const instance = mineInstance()
-    return instance ? { ...shared, instanceId: instance.id, scope: read(scope) } : null
+    return instance ? { ...shared, instanceId: instance.id, scope: state.scope } : null
   }
-  const ref = read(repo)
+  const ref = state.repo
   if (!ref) return null
   return {
     ...shared,
     instanceId: ref.instanceId,
     repo: ref.fullName,
-    mine: read(assignedToMe) && Boolean(instanceById(ref.instanceId)?.login),
-    labels: read(labels),
-    excludedLabels: read(excludedLabels),
-    milestone: read(milestone)
+    mine: state.assignedToMe && Boolean(instanceById(ref.instanceId)?.login),
+    labels: state.labels,
+    excludedLabels: state.excludedLabels,
+    milestone: state.milestone
   }
 }
 
@@ -137,23 +242,23 @@ let listAsk = 0
 export async function reload(): Promise<void> {
   const mine = ++listAsk
   const query = currentQuery(1)
-  if (!query) return set(listing, { ...EMPTY, loading: false })
+  if (!query) return setState('listing', { ...EMPTY, loading: false })
   // The old rows stay while new ones load, so the list does not flicker on each filter.
-  update(listing, (old) => ({ ...old, loading: true, error: null }))
-  const answer = await ask(plugin.request('issues.list', query))
+  updateState('listing', (old) => ({ ...old, loading: true, error: null }))
+  const answer = await ask(orca.plugin.request('issues.list', query))
   if (mine !== listAsk) return
-  set(listing, answer.ok ? { ...answer.value, loading: false, error: null } : { ...EMPTY, loading: false, error: answer.error })
+  setState('listing', answer.ok ? { ...answer.value, loading: false, error: null } : { ...EMPTY, loading: false, error: answer.error })
 }
 
 export async function loadMore(): Promise<void> {
-  const { nextPage } = read(listing)
+  const { nextPage } = state.listing
   const query = nextPage && currentQuery(nextPage)
   if (!query) return
   const mine = ++listAsk
-  update(listing, (old) => ({ ...old, loading: true, error: null }))
-  const answer = await ask(plugin.request('issues.list', query))
+  updateState('listing', (old) => ({ ...old, loading: true, error: null }))
+  const answer = await ask(orca.plugin.request('issues.list', query))
   if (mine !== listAsk) return
-  update(listing, (old) => {
+  updateState('listing', (old) => {
     if (!answer.ok) return { ...old, loading: false, error: answer.error }
     // An issue updated meanwhile can move between pages and come twice.
     const known = new Set(old.issues.map((issue) => `${issue.repo}#${issue.number}`))
@@ -165,40 +270,40 @@ export async function loadMore(): Promise<void> {
 /** Changes what is listed, and lists it from the start. */
 function relist(change: () => void): void {
   change()
-  set(listing, EMPTY)
+  setState('listing', EMPTY)
   void reload()
 }
 
 export function showTab(next: Tab): void {
-  if (next !== 'actions') return relist(() => set(tab, next))
-  set(tab, next)
+  if (next !== 'actions') return relist(() => setState('tab', next))
+  setState('tab', next)
   void reloadRuns()
   void loadSurroundings()
 }
 
 export function refresh(): void {
   // Also finds a remote added since the workspace was focused.
-  if (read(tab) === 'mine') void reload()
+  if (state.tab === 'mine') void reload()
   else void lookUpRepo()
 }
 
 async function loadFacets(ref: RepoRef): Promise<void> {
-  set(facets, NO_FACETS)
-  const answer = await ask(plugin.request('issues.facets', ref))
+  setState('facets', NO_FACETS)
+  const answer = await ask(orca.plugin.request('issues.facets', ref))
   // The filters are a help: without them the list still works, and shows its own error.
-  if (answer.ok && read(repo) === ref) set(facets, answer.value)
+  if (answer.ok && state.repo === ref) setState('facets', answer.value)
 }
 
 export function chooseRepo(ref: RepoRef | null): void {
   const change = () => {
-    set(repo, ref)
-    set(labels, [])
-    set(excludedLabels, [])
-    set(milestone, null)
+    setState('repo', ref)
+    setState('labels', [])
+    setState('excludedLabels', [])
+    setState('milestone', null)
   }
-  if (read(tab) === 'repo') relist(change)
+  if (state.tab === 'repo') relist(change)
   else change()
-  if (read(tab) === 'actions') showTab('actions')
+  if (state.tab === 'actions') showTab('actions')
   if (ref) void loadFacets(ref)
 }
 
@@ -210,129 +315,129 @@ let lookedUp: string | null = null
 async function lookUpRepo(): Promise<void> {
   const mine = ++lookupAsk
   const asked = workspaceId
-  const answer = await ask(plugin.request('repo.lookup', { workspaceId }))
+  const answer = await ask(orca.plugin.request('repo.lookup', { workspaceId }))
   if (mine !== lookupAsk) return
   lookedUp = asked
-  set(lookupError, answer.ok ? null : answer.error)
-  set(lookup, answer.ok ? answer.value : null)
+  setState('lookupError', answer.ok ? null : answer.error)
+  setState('lookup', answer.ok ? answer.value : null)
   const found = answer.ok && answer.value.kind === 'found' ? answer.value.repos : []
-  const current = read(repo)
+  const current = state.repo
   // Keeps the filters while the same repository is still there.
   const same = found.some((ref) => ref.instanceId === current?.instanceId && ref.fullName === current.fullName)
   if (!same) chooseRepo(found[0] ?? null)
-  else if (read(tab) === 'repo') void reload()
-  else if (read(tab) === 'actions') showTab('actions')
+  else if (state.tab === 'repo') void reload()
+  else if (state.tab === 'actions') showTab('actions')
 }
 
 export function toggleLabel(name: string): void {
-  update(labels, (all) => (all.includes(name) ? all.filter((label) => label !== name) : [...all, name]))
+  updateState('labels', (all) => (all.includes(name) ? all.filter((label) => label !== name) : [...all, name]))
   void reload()
 }
 
 export function toggleExcludedLabel(name: string): void {
-  update(excludedLabels, (all) => (all.includes(name) ? all.filter((label) => label !== name) : [...all, name]))
+  updateState('excludedLabels', (all) => (all.includes(name) ? all.filter((label) => label !== name) : [...all, name]))
   void reload()
 }
 
 export function clearFilters(): void {
-  set(search, '')
-  set(assignedToMe, false)
-  set(labels, [])
-  set(excludedLabels, [])
-  set(milestone, null)
+  setState('search', '')
+  setState('assignedToMe', false)
+  setState('labels', [])
+  setState('excludedLabels', [])
+  setState('milestone', null)
   void reload()
 }
 
 const refOf = ({ instanceId, issue }: Opened) => ({ instanceId, fullName: issue.repo, number: issue.number })
 export const keyOf = ({ instanceId, issue }: Pick<Opened, 'instanceId' | 'issue'>): string => issueKey(instanceId, issue)
-const isOpened = (target: Opened): boolean => {
-  const current = read(opened)
-  return current !== null && keyOf(current) === keyOf(target)
-}
+const isOpened = (target: Opened): boolean => state.opened !== null && keyOf(state.opened) === keyOf(target)
 
 /** The focused workspace's branch, or null on a detached commit. */
 export function focusedBranch(): string | null {
-  const found = read(lookup)
-  return found?.kind === 'found' ? found.branch : null
+  return state.lookup?.kind === 'found' ? state.lookup.branch : null
 }
 
 export function listedInstanceId(): string | null {
-  return read(tab) === 'mine' ? (mineInstance()?.id ?? null) : (read(repo)?.instanceId ?? null)
+  return state.tab === 'mine' ? (mineInstance()?.id ?? null) : (state.repo?.instanceId ?? null)
 }
 
 export async function openIssue(instanceId: string, issue: Issue): Promise<void> {
   const target: Opened = { instanceId, issue, detail: null, error: null }
-  set(opened, target)
-  set(comment, '')
-  set(issueNotice, null)
-  set(screen, 'issue')
-  const answer = await ask(plugin.request('issue.get', refOf(target)))
-  if (isOpened(target)) set(opened, answer.ok ? { ...target, issue: answer.value, detail: answer.value } : { ...target, error: answer.error })
+  setState('opened', target)
+  setState('comment', '')
+  setState('issueNotice', null)
+  setState('screen', 'issue')
+  const answer = await ask(orca.plugin.request('issue.get', refOf(target)))
+  if (isOpened(target)) setState('opened', answer.ok ? { ...target, issue: answer.value, detail: answer.value } : { ...target, error: answer.error })
 }
 
+export type Draft = { title: string; body: string }
+const NO_DRAFT: Draft = { title: '', body: '' }
 const draftKey = ({ instanceId, fullName }: RepoRef) => `${instanceId}:${fullName}`
-export const draftFor = (ref: RepoRef): Draft => read(drafts)[draftKey(ref)] ?? NO_DRAFT
-export const updateDraft = (ref: RepoRef, change: Partial<Draft>): void => update(drafts, (all) => ({ ...all, [draftKey(ref)]: { ...draftFor(ref), ...change } }))
+export const draftFor = (ref: RepoRef): Draft => state.drafts[draftKey(ref)] ?? NO_DRAFT
+export const updateDraft = (ref: RepoRef, change: Partial<Draft>, redraw = true): void =>
+  updateState('drafts', (all) => ({ ...all, [draftKey(ref)]: { ...draftFor(ref), ...change } }), redraw)
 
 /** The draft stays when the person leaves, until it is sent. */
 export function newIssue(): void {
-  const ref = read(repo)
+  const ref = state.repo
   if (!ref) return
-  set(draftRepo, ref)
-  set(draftError, null)
-  set(screen, 'new')
+  setState('draftRepo', ref)
+  setState('draftError', null)
+  setState('screen', 'new')
 }
 
 export async function createIssue(): Promise<void> {
-  const ref = read(draftRepo)
+  const ref = state.draftRepo
   if (!ref) return
   const draft = draftFor(ref)
   const title = draft.title.trim()
-  if (!title || read(draftBusy)) return
-  set(draftBusy, true)
-  set(draftError, null)
-  const answer = await ask(plugin.request('issue.create', { instanceId: ref.instanceId, fullName: ref.fullName, title, body: draft.body.trim() }))
-  set(draftBusy, false)
-  if (!answer.ok) return set(draftError, answer.error)
+  if (!title || state.draftBusy) return
+  setState('draftBusy', true)
+  setState('draftError', null)
+  const answer = await ask(orca.plugin.request('issue.create', { instanceId: ref.instanceId, fullName: ref.fullName, title, body: draft.body.trim() }))
+  setState('draftBusy', false)
+  if (!answer.ok) return setState('draftError', answer.error)
   updateDraft(ref, NO_DRAFT)
   void reload()
-  if (read(screen) !== 'new') return
-  set(opened, { instanceId: ref.instanceId, issue: answer.value, detail: answer.value, error: null })
-  set(comment, '')
-  set(issueNotice, { tone: 'success', text: 'Issue created.' })
-  set(screen, 'issue')
+  if (state.screen !== 'new') return
+  setState('opened', { instanceId: ref.instanceId, issue: answer.value, detail: answer.value, error: null })
+  setState('comment', '')
+  setState('issueNotice', { tone: 'success', text: 'Issue created.' })
+  setState('screen', 'issue')
 }
 
 export async function sendComment(): Promise<void> {
-  const target = read(opened)
-  const body = read(comment).trim()
+  const target = state.opened
+  const body = state.comment.trim()
   if (!target || !body) return
-  set(issueBusy, true)
-  const answer = await ask(plugin.request('issue.comment', { ...refOf(target), body }))
-  set(issueBusy, false)
+  setState('issueBusy', true)
+  const answer = await ask(orca.plugin.request('issue.comment', { ...refOf(target), body }))
+  setState('issueBusy', false)
   if (!isOpened(target)) return
-  if (!answer.ok) return set(issueNotice, { tone: 'danger', text: answer.error })
-  set(comment, '')
-  set(issueNotice, { tone: 'success', text: 'Comment added.' })
-  update(opened, (now) => now && { ...now, issue: { ...now.issue, comments: now.issue.comments + 1 } })
+  if (!answer.ok) return setState('issueNotice', { tone: 'danger', text: answer.error })
+  setState('comment', '')
+  setState('issueNotice', { tone: 'success', text: 'Comment added.' })
+  updateState('opened', (now) => now && { ...now, issue: { ...now.issue, comments: now.issue.comments + 1 } })
 }
 
-export async function changeIssueState(state: IssueState): Promise<void> {
-  const target = read(opened)
+export async function changeIssueState(next: IssueState): Promise<void> {
+  const target = state.opened
   if (!target) return
-  set(issueBusy, true)
-  const answer = await ask(plugin.request('issue.setState', { ...refOf(target), state }))
-  set(issueBusy, false)
+  setState('issueBusy', true)
+  const answer = await ask(orca.plugin.request('issue.setState', { ...refOf(target), state: next }))
+  setState('issueBusy', false)
   if (answer.ok) void reload()
   if (!isOpened(target)) return
-  set(issueNotice, answer.ok ? { tone: 'success', text: state === 'closed' ? 'Issue closed.' : 'Issue reopened.' } : { tone: 'danger', text: answer.error })
-  if (answer.ok) set(opened, { ...target, issue: answer.value, detail: answer.value })
+  setState('issueNotice', answer.ok ? { tone: 'success', text: next === 'closed' ? 'Issue closed.' : 'Issue reopened.' } : { tone: 'danger', text: answer.error })
+  if (answer.ok) setState('opened', { ...target, issue: answer.value, detail: answer.value })
 }
 
-export const updateStart = (change: Partial<StartForm>): void => update(startForm, (form) => form && { ...form, ...change })
+export const updateStart = (change: Partial<StartForm>, redraw = true): void =>
+  updateState('startForm', (form) => form && { ...form, ...change }, redraw)
 
 export async function prepareStart(): Promise<void> {
-  const target = read(opened)
+  const target = state.opened
   if (!target?.detail) return
   await openStart(target.instanceId, {
     key: keyOf(target),
@@ -349,26 +454,26 @@ type StartSubject = Pick<StartForm, 'key' | 'fullName' | 'subject' | 'back' | 'b
 
 export async function openStart(instanceId: string, subject: StartSubject): Promise<void> {
   const { fullName, branch } = subject
-  const here = lookedUp === workspaceId && isCheckout(read(lookup), { instanceId, fullName }, branch) ? workspaceId : null
-  set(startForm, { ...subject, instanceId, here, useHere: here !== null && read(agent) !== 'none', projects: null, projectId: null, busy: false, error: null })
-  set(screen, 'start')
-  const answer = await ask(plugin.request('projects.list', { instanceId, fullName }, { timeoutMs: START_TIMEOUT_MS }))
-  if (read(startForm)?.key !== subject.key) return
+  const here = lookedUp === workspaceId && isCheckout(state.lookup, { instanceId, fullName }, branch) ? workspaceId : null
+  setState('startForm', { ...subject, instanceId, here, useHere: here !== null && state.agent !== 'none', projects: null, projectId: null, busy: false, error: null })
+  setState('screen', 'start')
+  const answer = await ask(orca.plugin.request('projects.list', { instanceId, fullName }, { timeoutMs: START_TIMEOUT_MS }))
+  if (state.startForm?.key !== subject.key) return
   if (!answer.ok) return updateStart({ projects: [], error: answer.error })
   updateStart({ projects: answer.value, projectId: answer.value.find((project) => project.remote !== null)?.id ?? null })
 }
 
 export async function startWorkspace(): Promise<void> {
-  const form = read(startForm)
+  const form = state.startForm
   if (!form || form.busy) return
-  const chosen = read(agent) === 'none' ? null : read(agent)
+  const chosen = state.agent === 'none' ? null : state.agent
   const project = form.projects?.find((entry) => entry.id === form.projectId)
   let request: Promise<Result<unknown>>
   if (form.useHere && form.here && form.branch && chosen) {
     const { instanceId, fullName, branch } = form
-    request = plugin.request('agent.start', { instanceId, fullName, branch, workspaceId: form.here, agent: chosen, prompt: form.prompt }, { timeoutMs: START_TIMEOUT_MS })
+    request = orca.plugin.request('agent.start', { instanceId, fullName, branch, workspaceId: form.here, agent: chosen, prompt: form.prompt }, { timeoutMs: START_TIMEOUT_MS })
   } else if (project) {
-    request = plugin.request(
+    request = orca.plugin.request(
       'workspace.start',
       {
         key: form.key,
@@ -385,82 +490,84 @@ export async function startWorkspace(): Promise<void> {
   } else return
   updateStart({ busy: true, error: null })
   const answer = await ask(request)
-  if (read(startForm)?.key !== form.key) return
+  if (state.startForm?.key !== form.key) return
   if (!answer.ok) return updateStart({ busy: false, error: answer.error })
-  set(startForm, null)
+  setState('startForm', null)
   const notice = { tone: 'success' as const, text: form.useHere ? 'Agent started in this workspace.' : `Workspace ${form.name.trim()} started.` }
-  set(form.back === 'run' ? runNotice : issueNotice, notice)
-  set(screen, form.back)
+  setState(form.back === 'run' ? 'runNotice' : 'issueNotice', notice)
+  setState('screen', form.back)
 }
 
 export async function openWorkspace(key: string): Promise<void> {
-  const answer = await ask(plugin.request('workspace.open', { key }))
-  if (!answer.ok) set(read(screen) === 'run' ? runNotice : issueNotice, { tone: 'danger', text: answer.error })
+  const answer = await ask(orca.plugin.request('workspace.open', { key }))
+  if (!answer.ok) setState(state.screen === 'run' ? 'runNotice' : 'issueNotice', { tone: 'danger', text: answer.error })
 }
 
 /** `url` fills the form for a server the person is about to connect. */
 export function showServers(url = ''): void {
-  set(serverUrl, url)
-  set(token, '')
-  set(headerRows, null)
-  set(connectError, null)
-  set(confirmingDisconnect, null)
-  set(screen, 'servers')
+  setState('serverUrl', url)
+  setState('token', '')
+  setState('headerRows', null)
+  setState('connectError', null)
+  setState('confirmingDisconnect', null)
+  setState('screen', 'servers')
 }
 
 export async function connect(): Promise<void> {
-  if (read(connecting)) return
-  set(connecting, true)
-  set(connectError, null)
-  const headers = read(headerRows)
-  const answer = await ask(plugin.request('instances.connect', { url: read(serverUrl), token: read(token), ...(headers ? { headers } : {}) }, { timeoutMs: 60_000 }))
-  set(connecting, false)
-  if (!answer.ok) return set(connectError, answer.error)
-  set(serverUrl, '')
-  set(token, '')
-  set(headerRows, null)
-  set(screen, 'list')
+  if (state.connecting) return
+  setState('connecting', true)
+  setState('connectError', null)
+  const headers = state.headerRows
+  const answer = await ask(
+    orca.plugin.request('instances.connect', { url: state.serverUrl, token: state.token, ...(headers ? { headers } : {}) }, { timeoutMs: 60_000 })
+  )
+  setState('connecting', false)
+  if (!answer.ok) return setState('connectError', answer.error)
+  setState('serverUrl', '')
+  setState('token', '')
+  setState('headerRows', null)
+  setState('screen', 'list')
 }
 
 export async function disconnect(id: string): Promise<void> {
-  set(confirmingDisconnect, null)
-  const answer = await ask(plugin.request('instances.disconnect', { id }))
-  if (!answer.ok) set(connectError, answer.error)
+  setState('confirmingDisconnect', null)
+  const answer = await ask(orca.plugin.request('instances.disconnect', { id }))
+  if (!answer.ok) setState('connectError', answer.error)
 }
 
 export async function allowChanges(id: string, allow: boolean): Promise<void> {
-  const answer = await ask(plugin.request('instances.allowChanges', { id, allow }))
-  if (!answer.ok) set(connectError, answer.error)
+  const answer = await ask(orca.plugin.request('instances.allowChanges', { id, allow }))
+  if (!answer.ok) setState('connectError', answer.error)
 }
 
 function useInstances(list: Instance[]): void {
-  set(instances, list)
+  setState('instances', list)
   // A server that came or went changes what both tabs can show.
   void lookUpRepo()
-  if (read(tab) === 'mine') relist(() => undefined)
+  if (state.tab === 'mine') relist(() => undefined)
 }
 
-export function setup(ctx: PanelContext): void {
+export function setup(): void {
   workspaceId = null
   listAsk = 0
   lookupAsk = 0
   lookedUp = null
-  ctx.subscriptions.push(
-    plugin.on('instances.changed', useInstances),
-    plugin.on('links.changed', (all) => set(links, all)),
-    plugin.on('watches.changed', (all) => set(watches, all)),
-    on('workspace.changed', ({ context }) => {
-      // Also sent when terminals open or close, which changes nothing here.
-      const next = context?.workspaceId ?? null
-      if (next === workspaceId && read(lookup)) return
-      workspaceId = next
-      if (read(instances)) void lookUpRepo()
-    })
-  )
-  void ask(plugin.request('instances.list')).then((answer) => {
-    if (answer.ok) useInstances(answer.value)
-    else set(lookupError, answer.error)
+  orca.plugin.on('instances.changed', useInstances)
+  orca.plugin.on('links.changed', (all) => setState('links', all))
+  orca.plugin.on('watches.changed', (all) => setState('watches', all))
+  orca.on('workspace.changed', ({ context }) => {
+    // Also sent when terminals open or close, which changes nothing here.
+    const next = context?.workspaceId ?? null
+    if (next === workspaceId && state.lookup) return
+    workspaceId = next
+    if (state.instances) void lookUpRepo()
   })
-  void ask(plugin.request('watch.list')).then((answer) => answer.ok && set(watches, answer.value))
-  void ask(plugin.request('links.list')).then((answer) => answer.ok && set(links, answer.value))
+  void ask(orca.plugin.request('instances.list')).then((answer) => {
+    if (answer.ok) useInstances(answer.value)
+    else setState('lookupError', answer.error)
+  })
+  void ask(orca.plugin.request('watch.list')).then((answer) => answer.ok && setState('watches', answer.value))
+  void ask(orca.plugin.request('links.list')).then((answer) => answer.ok && setState('links', answer.value))
 }
+
+export const keyOfRun = ({ instanceId, fullName, run }: OpenedRun): string => runKey(instanceId, fullName, run)

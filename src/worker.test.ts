@@ -349,12 +349,22 @@ test('lists my issues across repositories, page by page', async () => {
 
 test('offers organization labels when it can read them', async () => {
   const { worker, instance } = await connected()
-  routes['GET /api/v1/repos/acme/app/labels'] = () => ({ body: [{ name: 'bug' }] })
+  routes['GET /api/v1/repos/acme/app/labels'] = () => ({ body: [{ name: 'bug', color: 'D73A4A' }] })
   routes['GET /api/v1/repos/acme/app/milestones'] = () => ({ body: [{ title: 'v1' }] })
   const ref = { instanceId: instance.id, fullName: 'acme/app' }
-  assert.deepEqual(value(await worker.request('issues.facets', ref)), { labels: ['bug'], milestones: ['v1'] })
-  routes['GET /api/v1/orgs/acme/labels'] = () => ({ body: [{ name: 'customer' }, { name: 'bug' }] })
-  assert.deepEqual(value(await worker.request('issues.facets', ref)).labels, ['bug', 'customer'])
+  assert.deepEqual(value(await worker.request('issues.facets', ref)), { labels: [{ name: 'bug', color: '#d73a4a' }], milestones: ['v1'] })
+  routes['GET /api/v1/orgs/acme/labels'] = () => ({
+    body: [
+      { name: 'customer', color: '#0e8a16' },
+      { name: 'bug', color: '#ffffff' },
+      { name: 'broken', color: 'not-a-colour' }
+    ]
+  })
+  assert.deepEqual(value(await worker.request('issues.facets', ref)).labels, [
+    { name: 'broken', color: null },
+    { name: 'bug', color: '#d73a4a' },
+    { name: 'customer', color: '#0e8a16' }
+  ])
 })
 
 test('creates an issue once the person allows changes', async () => {

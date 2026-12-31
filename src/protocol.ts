@@ -37,13 +37,19 @@ export type RepoLookup =
 
 export type IssueState = 'open' | 'closed'
 
+export type Label = {
+  name: string
+  /** Normalized `#rrggbb`, or null when the server gave none. */
+  color: string | null
+}
+
 export type Issue = {
   number: number
   title: string
   state: IssueState
   url: string
   author: string
-  labels: string[]
+  labels: Label[]
   milestone: string | null
   assignees: string[]
   comments: number
@@ -74,7 +80,7 @@ export type IssuePage = {
   nextPage: number | null
 }
 
-export type Facets = { labels: string[]; milestones: string[] }
+export type Facets = { labels: Label[]; milestones: string[] }
 
 export type RunStatus = 'success' | 'failure' | 'cancelled' | 'skipped' | 'waiting' | 'running' | 'unknown'
 

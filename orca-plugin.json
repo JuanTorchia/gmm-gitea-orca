@@ -46,8 +46,8 @@
         "id": "issues",
         "title": "Gitea & Forgejo",
         "icon": "flag",
-        "entry": "src/panel.tsx",
-        "ui": "components"
+        "entry": "src/panel.ts",
+        "ui": "html"
       }
     ],
     "statusBarItems": [

@@ -1,7 +1,8 @@
 // The Gitea API as Forgejo and Codeberg also serve it. Runs in the worker: panels have no network.
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net'
+import { normalizeLabelColor } from './labels'
 import { cleanLine } from './log'
-import type { Facets, Header, Issue, IssueDetail, IssuePage, IssueQuery, IssueState } from './protocol'
+import type { Facets, Header, Issue, IssueDetail, IssuePage, IssueQuery, IssueState, Label } from './protocol'
 
 // Node's 250ms Happy Eyeballs default drops dual-stack hosts like Codeberg on >250ms RTT links.
 if (typeof setDefaultAutoSelectFamilyAttemptTimeout === 'function') setDefaultAutoSelectFamilyAttemptTimeout(2_000)
@@ -186,7 +187,7 @@ type RawIssue = {
   state: IssueState
   html_url: string
   user?: { login?: string } | null
-  labels?: { name: string }[] | null
+  labels?: { name: string; color?: string | null }[] | null
   milestone?: { title: string } | null
   assignees?: { login: string }[] | null
   comments?: number
@@ -204,7 +205,7 @@ function toIssue(raw: RawIssue, repo?: string): Issue {
     state: raw.state,
     url: raw.html_url,
     author: raw.user?.login ?? 'unknown',
-    labels: (raw.labels ?? []).map((label) => label.name),
+    labels: (raw.labels ?? []).map((label) => ({ name: label.name, color: normalizeLabelColor(label.color) })),
     milestone: raw.milestone?.title ?? null,
     assignees: (raw.assignees ?? []).map((user) => user.login),
     comments: raw.comments ?? 0,
@@ -284,27 +285,39 @@ export async function listIssues(server: Server, login: string | null, query: Is
   return { issues, total, nextPage: page }
 }
 
-async function readNames(server: Server, path: string, field: 'name' | 'title', params: Params = {}): Promise<string[]> {
-  const names: string[] = []
+async function readRows(server: Server, path: string, params: Params = {}): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = []
   for (let page = 1; page <= MAX_FACET_PAGES; page++) {
     const { data, hasNext } = await request(server, 'GET', path, { params: { ...params, page, limit: FACET_PAGE_SIZE } })
-    const rows = Array.isArray(data) ? (data as Record<string, string>[]) : []
-    names.push(...rows.map((row) => row[field]))
+    if (Array.isArray(data)) rows.push(...(data as Record<string, unknown>[]))
     if (!hasNext) break
   }
-  return names
+  return rows
+}
+
+async function readLabels(server: Server, path: string): Promise<Label[]> {
+  const labels: Label[] = []
+  for (const row of await readRows(server, path)) {
+    if (typeof row.name === 'string') labels.push({ name: row.name, color: normalizeLabelColor(row.color) })
+  }
+  return labels
 }
 
 export async function listFacets(server: Server, fullName: string): Promise<Facets> {
   const [owner] = fullName.split('/')
   const [own, shared, milestones] = await Promise.all([
-    readNames(server, `${repoPath(fullName)}/labels`, 'name'),
+    readLabels(server, `${repoPath(fullName)}/labels`),
     // Fails when the owner is a person, or the token cannot read organizations: then there are none to offer.
-    readNames(server, `/orgs/${encodeURIComponent(owner)}/labels`, 'name').catch(() => []),
-    readNames(server, `${repoPath(fullName)}/milestones`, 'title', { state: 'all' })
+    readLabels(server, `/orgs/${encodeURIComponent(owner)}/labels`).catch(() => []),
+    readRows(server, `${repoPath(fullName)}/milestones`, { state: 'all' })
   ])
-  const sorted = (names: string[]) => [...new Set(names)].sort((a, b) => a.localeCompare(b))
-  return { labels: sorted([...own, ...shared]), milestones: sorted(milestones) }
+  const byName = new Map<string, Label>()
+  for (const label of [...shared, ...own]) byName.set(label.name, label)
+  const titles = milestones.map((row) => row.title as string)
+  return {
+    labels: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    milestones: [...new Set(titles)].sort((a, b) => a.localeCompare(b))
+  }
 }
 
 export async function getIssue(server: Server, fullName: string, number: number): Promise<IssueDetail> {

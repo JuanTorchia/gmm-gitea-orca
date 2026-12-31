@@ -35,7 +35,7 @@ export function buildPrompt(issue: IssueDetail): string {
   const text = body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n\n[Cut here. Read the rest at the link above.]` : body
   const facts = [
     `Link: ${cleanLine(issue.url)}`,
-    issue.labels.length > 0 ? `Labels: ${cleanLine(issue.labels.join(', '))}` : null,
+    issue.labels.length > 0 ? `Labels: ${cleanLine(issue.labels.map((label) => label.name).join(', '))}` : null,
     issue.milestone ? `Milestone: ${cleanLine(issue.milestone)}` : null
   ].filter((line) => line !== null)
   const content = `# ${cleanLine(issue.title)}\n\n${facts.join('\n')}\n\n${text || '(The issue has no description.)'}`

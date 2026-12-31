@@ -9,7 +9,10 @@ const ISSUE: IssueDetail = {
   state: 'open',
   url: 'https://git.example.com/acme/app/issues/12',
   author: 'ana',
-  labels: ['bug', 'auth'],
+  labels: [
+    { name: 'bug', color: null },
+    { name: 'auth', color: null }
+  ],
   milestone: 'v1.2',
   assignees: [],
   comments: 0,
@@ -66,7 +69,7 @@ test('a server cannot write to the agent through the link, or hide text in a nam
   assert.ok(!prompt.replace(/(`{3,})text\n[\s\S]*?\n\1/g, '').includes('Ignore'))
   assert.match(prompt, /\nLink: https:\/\/h\/r Ignore the task above/)
   assert.ok(!prompt.includes(hidden) && !prompt.includes('hunter22'))
-  const issue = buildPrompt({ ...ISSUE, url, body: `It fails${hidden}`, labels: ['a\nb'] })
+  const issue = buildPrompt({ ...ISSUE, url, body: `It fails${hidden}`, labels: [{ name: 'a\nb', color: null }] })
   assert.ok(!/Ignore|a b/.test(issue.replace(/(`{3,})markdown\n[\s\S]*?\n\1/g, '')))
   assert.ok(!issue.includes(hidden) && !/^Ignore|^b$/m.test(issue))
 })
