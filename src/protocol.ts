@@ -65,7 +65,7 @@ export type IssueQuery = {
   state: IssueState
   search: string
   page: number
-} & ({ repo: string; mine: boolean; labels: string[]; milestone: string | null } | { scope: Scope })
+} & ({ repo: string; mine: boolean; labels: string[]; excludedLabels: string[]; milestone: string | null } | { scope: Scope })
 
 export type IssuePage = {
   issues: Issue[]

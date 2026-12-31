@@ -5,6 +5,7 @@ import {
   assignedToMe,
   chooseRepo,
   clearFilters,
+  excludedLabels,
   facets,
   filtersOpen,
   instanceById,
@@ -27,6 +28,7 @@ import {
   search,
   showServers,
   signedIn,
+  toggleExcludedLabel,
   toggleLabel
 } from '../state'
 
@@ -90,7 +92,9 @@ function StateButtons() {
 function Filters() {
   const { labels: allLabels, milestones } = read(facets)
   const chosen = read(labels)
-  const availableLabels = allLabels.filter((name) => !chosen.includes(name))
+  const excluded = read(excludedLabels)
+  const availableLabels = allLabels.filter((name) => !chosen.includes(name) && !excluded.includes(name))
+  const noneLeft = allLabels.length > 0 && availableLabels.length === 0
   const chosenMilestone = read(milestone)
   const milestoneOptions = [
     ...(chosenMilestone ? [{ value: ANY_MILESTONE, label: 'Any milestone' }] : []),
@@ -100,10 +104,17 @@ function Filters() {
     <Stack gap="xs">
       <Select
         label="Label"
-        placeholder={allLabels.length === 0 ? 'No labels' : availableLabels.length === 0 ? 'All labels selected' : chosen.length > 0 ? 'Add a label' : 'Any label'}
+        placeholder={allLabels.length === 0 ? 'No labels' : noneLeft ? 'No labels left' : chosen.length > 0 ? 'Add a label' : 'Any label'}
         disabled={availableLabels.length === 0}
         options={availableLabels.slice(0, 500).map((name) => ({ value: name, label: name }))}
         onChange={(name) => toggleLabel(name)}
+      />
+      <Select
+        label="Exclude label"
+        placeholder={allLabels.length === 0 ? 'No labels' : noneLeft ? 'No labels left' : excluded.length > 0 ? 'Exclude another label' : 'No exclusion'}
+        disabled={availableLabels.length === 0}
+        options={availableLabels.slice(0, 500).map((name) => ({ value: name, label: name }))}
+        onChange={(name) => toggleExcludedLabel(name)}
       />
       <Select
         label="Milestone"
@@ -122,13 +133,20 @@ function Filters() {
 
 /** Stays in view while the filters are folded, so a filtered list never looks like a full one. */
 function ActiveFilters() {
+  const chosen = read(labels)
+  const excluded = read(excludedLabels)
   const chosenMilestone = read(milestone)
-  if (read(labels).length === 0 && !chosenMilestone) return null
+  if (chosen.length === 0 && excluded.length === 0 && !chosenMilestone) return null
   return (
     <Row gap="xs" wrap>
-      {read(labels).map((name) => (
+      {chosen.map((name) => (
         <Button key={`label:${name}`} size="xs" variant="outline" icon="close" tooltip={`Remove the label ${name}`} onPress={() => toggleLabel(name)}>
           {name}
+        </Button>
+      ))}
+      {excluded.map((name) => (
+        <Button key={`excluded:${name}`} size="xs" variant="outline" icon="close" tooltip={`Stop excluding the label ${name}`} onPress={() => toggleExcludedLabel(name)}>
+          {`Exclude ${name}`}
         </Button>
       ))}
       {chosenMilestone ? (
@@ -185,7 +203,9 @@ function Issues({ showRepo }: { showRepo: boolean }) {
   const { issues, total, nextPage, loading, error } = read(listing)
   const instanceId = listedInstanceId()
   if (!instanceId) return null
-  const filtered = read(search).trim() !== '' || (!showRepo && (read(assignedToMe) || read(labels).length > 0 || read(milestone) !== null))
+  const filtered =
+    read(search).trim() !== '' ||
+    (!showRepo && (read(assignedToMe) || read(labels).length > 0 || read(excludedLabels).length > 0 || read(milestone) !== null))
   return (
     <Stack gap="sm">
       {error ? (

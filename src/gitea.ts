@@ -260,20 +260,28 @@ async function readIssuePage(server: Server, login: string | null, query: IssueQ
 export async function listIssues(server: Server, login: string | null, query: IssueQuery): Promise<IssuePage> {
   const repo = 'scope' in query ? undefined : query.repo
   const labels = 'scope' in query ? [] : query.labels
+  const excluded = 'scope' in query ? [] : query.excludedLabels
   const issues: Issue[] = []
   let total: number | null = null
   let page = query.page
   // A repository's issue list ignores a label it does not own, such as an organization's, and then
-  // answers with every issue. So labels are checked here too, reading on until a page fills up.
+  // answers with every issue. It cannot exclude labels at all. So labels are checked here too,
+  // reading on until a page fills up.
+  const serverFiltersLabels = excluded.length === 0
   for (let read = 0; read < MAX_FILTERED_PAGES; read++, page++) {
     const answer = await readIssuePage(server, login, query, page)
-    const matching = answer.raw.filter((raw) => labels.every((name) => raw.labels?.some((label) => label.name === name)))
+    const matching = answer.raw.filter(
+      (raw) =>
+        labels.every((name) => raw.labels?.some((label) => label.name === name)) &&
+        !excluded.some((name) => raw.labels?.some((label) => label.name === name))
+    )
     issues.push(...matching.map((raw) => toIssue(raw, repo)))
-    total = matching.length === answer.raw.length ? answer.total : null
+    const filtered = matching.length !== answer.raw.length
+    total = serverFiltersLabels && !filtered ? answer.total : null
     if (!answer.hasNext) return { issues, total, nextPage: null }
-    if (issues.length >= PAGE_SIZE || matching.length === answer.raw.length) break
+    if (issues.length >= PAGE_SIZE || (serverFiltersLabels && !filtered)) return { issues, total, nextPage: page + 1 }
   }
-  return { issues, total, nextPage: page + 1 }
+  return { issues, total, nextPage: page }
 }
 
 async function readNames(server: Server, path: string, field: 'name' | 'title', params: Params = {}): Promise<string[]> {
