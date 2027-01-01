@@ -40,6 +40,8 @@ export type StartForm = {
   projectId: string | null
   name: string
   prompt: string
+  /** Whether creating a new workspace should also launch the preferred agent. */
+  withAgent: boolean
   busy: boolean
   error: string | null
 }
@@ -73,7 +75,7 @@ export const scope = atom<Scope>('scope', 'assigned', { persist: 'plugin' })
 export const opened = atom<Opened | null>(null)
 export const comment = atom('')
 export const issueBusy = atom(false)
-export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string } | null>(null)
+export const issueNotice = atom<{ tone: 'success' | 'danger'; text: string; kind?: 'workspace' } | null>(null)
 
 export type Draft = { title: string; body: string }
 const NO_DRAFT: Draft = { title: '', body: '' }
@@ -350,7 +352,17 @@ type StartSubject = Pick<StartForm, 'key' | 'fullName' | 'subject' | 'back' | 'b
 export async function openStart(instanceId: string, subject: StartSubject): Promise<void> {
   const { fullName, branch } = subject
   const here = lookedUp === workspaceId && isCheckout(read(lookup), { instanceId, fullName }, branch) ? workspaceId : null
-  set(startForm, { ...subject, instanceId, here, useHere: here !== null && read(agent) !== 'none', projects: null, projectId: null, busy: false, error: null })
+  set(startForm, {
+    ...subject,
+    instanceId,
+    here,
+    useHere: here !== null,
+    projects: null,
+    projectId: null,
+    withAgent: subject.back === 'run',
+    busy: false,
+    error: null
+  })
   set(screen, 'start')
   const answer = await ask(plugin.request('projects.list', { instanceId, fullName }, { timeoutMs: START_TIMEOUT_MS }))
   if (read(startForm)?.key !== subject.key) return
@@ -361,7 +373,8 @@ export async function openStart(instanceId: string, subject: StartSubject): Prom
 export async function startWorkspace(): Promise<void> {
   const form = read(startForm)
   if (!form || form.busy) return
-  const chosen = read(agent) === 'none' ? null : read(agent)
+  const preferred = read(agent) === 'none' ? 'claude' : read(agent)
+  const chosen = form.withAgent ? preferred : null
   const project = form.projects?.find((entry) => entry.id === form.projectId)
   let request: Promise<Result<unknown>>
   if (form.useHere && form.here && form.branch && chosen) {
@@ -388,7 +401,11 @@ export async function startWorkspace(): Promise<void> {
   if (read(startForm)?.key !== form.key) return
   if (!answer.ok) return updateStart({ busy: false, error: answer.error })
   set(startForm, null)
-  const notice = { tone: 'success' as const, text: form.useHere ? 'Agent started in this workspace.' : `Workspace ${form.name.trim()} started.` }
+  const notice = {
+    tone: 'success' as const,
+    text: form.useHere ? 'Agent started in this workspace.' : `Workspace ${form.name.trim()} started.`,
+    ...(form.back === 'issue' ? { kind: 'workspace' as const } : {})
+  }
   set(form.back === 'run' ? runNotice : issueNotice, notice)
   set(screen, form.back)
 }
