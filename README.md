@@ -98,9 +98,19 @@ Orca asks you to approve the update because it adds desktop notifications and a 
    - `read:issue` (or `write:issue` to create, comment and close/reopen issues)
    - `read:organization` *(optional)* — include organization-level labels in the label filter
 4. Focus any workspace whose Git remote points to a connected server (or Codeberg) and use **Issues** and **Actions** for that repository, or open **My issues** to see tasks across all repositories.
-5. Select an issue, review its description, and click **Start workspace** to create a worktree and launch an agent with the issue prompt.
+5. Select an issue, review its description, and click **Start workspace**. Choose **Workspace only** to create a worktree without launching an agent, or review the agent and prompt before choosing **Workspace with agent**.
 
 > **WSL hosts and paired servers**: Orca does not list their projects to plugins, so **Start workspace** cannot offer them. Create those workspaces from Orca's sidebar.
+
+### From an issue to a pull request
+
+After the workspace starts:
+
+1. Open the workspace and make a commit.
+2. In Orca's **Source Control** panel, choose **Publish Branch**.
+3. Choose **Create PR**.
+
+Orca handles branch publication and pull request creation, not this plugin. Orca must recognize and authenticate the hosted Git provider separately; a private Gitea or Forgejo instance may require its own provider connection. If **Create PR** is unavailable, the original **Open in browser** issue link remains available in the panel.
 
 ### Servers behind Cloudflare Access or another proxy
 

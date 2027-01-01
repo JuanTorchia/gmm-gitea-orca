@@ -63,7 +63,19 @@ export function IssueView() {
           Open in browser
         </Button>
       </Row>
-      {notice ? <Callout tone={notice.tone}>{notice.text}</Callout> : null}
+      {notice?.kind === 'workspace' && notice.tone === 'success' ? (
+        <Callout tone="success" title="Workspace started">
+          <Stack gap="xs">
+            <Text>{notice.text}</Text>
+            <Text>Open the workspace and make a commit. In Source Control, choose Publish Branch, then Create PR.</Text>
+            <Text size="xs" muted>
+              Orca must recognize and authenticate the Git provider separately. If Create PR is unavailable, continue from the original issue.
+            </Text>
+          </Stack>
+        </Callout>
+      ) : notice ? (
+        <Callout tone={notice.tone}>{notice.text}</Callout>
+      ) : null}
       {error ? (
         <Callout tone="danger" title="Could not load the issue">
           {error}

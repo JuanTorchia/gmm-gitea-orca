@@ -1,7 +1,7 @@
 import { Button, Callout, Heading, Input, RadioGroup, read, Row, Select, set, Skeleton, Stack, Text, Textarea } from 'orca'
 import { agent, screen, startForm, startWorkspace, updateStart } from '../state'
 
-/** Orca's names for the agents it launches, and no agent at all. */
+/** Orca's names for the agents it launches. Workspace-only is a separate choice. */
 const AGENTS = [
   { value: 'claude', label: 'Claude Code' },
   { value: 'codex', label: 'Codex' },
@@ -15,15 +15,15 @@ const AGENTS = [
   { value: 'droid', label: 'Droid' },
   { value: 'kimi', label: 'Kimi' },
   { value: 'pi', label: 'Pi' },
-  { value: 'hermes', label: 'Hermes' },
-  { value: 'none', label: 'No agent' }
+  { value: 'hermes', label: 'Hermes' }
 ]
 
 export function StartView() {
   const form = read(startForm)
   if (!form) return null
   const { projects } = form
-  const withAgent = read(agent) !== 'none'
+  const selectedAgent = read(agent)
+  const withAgent = form.withAgent
   const here = form.useHere && form.here !== null
   const ready = here ? withAgent : form.projectId !== null && form.name.trim() !== ''
   const base = form.branch && projects?.find((project) => project.id === form.projectId)?.remote ? form.branch : null
@@ -70,13 +70,20 @@ export function StartView() {
       )}
       {here ? null : <Input label="Workspace name" value={form.name} maxLength={80} onChange={(name) => updateStart({ name })} />}
       {!here && base ? <Text size="xs" muted>{`Starts from ${base}.`}</Text> : null}
-      <Select
-        label="Agent"
-        placeholder="Choose an agent"
-        value={here && !withAgent ? undefined : read(agent)}
-        options={here ? AGENTS.filter((entry) => entry.value !== 'none') : AGENTS}
-        onChange={(value) => set(agent, value)}
-      />
+      {form.back === 'issue' ? (
+        <RadioGroup
+          label="Start mode"
+          value={withAgent ? 'agent' : 'workspace'}
+          options={[
+            { value: 'workspace', label: 'Workspace only', description: 'Create one workspace without launching an agent.' },
+            { value: 'agent', label: 'Workspace with agent', description: 'Review the agent and prompt before creating the workspace.' }
+          ]}
+          onChange={(value) => updateStart({ withAgent: value === 'agent' })}
+        />
+      ) : null}
+      {withAgent ? (
+        <Select label="Agent" placeholder="Choose an agent" value={selectedAgent} options={AGENTS} onChange={(value) => set(agent, value)} />
+      ) : null}
       {withAgent ? (
         <Stack gap="xs">
           <Textarea label="Prompt" rows={10} value={form.prompt} onChange={(prompt) => updateStart({ prompt })} />
@@ -92,7 +99,7 @@ export function StartView() {
       ) : null}
       <Row gap="xs">
         <Button icon="play" disabled={form.busy || !ready} onPress={startWorkspace}>
-          {form.busy ? 'Starting…' : 'Start'}
+          {form.busy ? (here ? 'Starting agent…' : 'Creating workspace…') : here ? 'Start agent' : 'Create workspace'}
         </Button>
         <Button variant="ghost" disabled={form.busy} onPress={() => set(screen, form.back)}>
           Cancel

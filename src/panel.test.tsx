@@ -1,4 +1,4 @@
-import { assert, type MockRequests, mockHost, mount, type TestPanel, test } from 'orca/testing'
+import { assert, type MockRequests, mockHost, mount, stored, type TestPanel, test } from 'orca/testing'
 import * as panel from './panel'
 import { CODEBERG_REPO, INSTANCE, ISSUES, JOBS, requests } from './fixtures'
 
@@ -171,21 +171,91 @@ test('a draft stays with the repository it was written for', async () => {
   await done(view)
 })
 
-test('starts a workspace from an issue', async () => {
-  const view = await open()
+test('starts a workspace without an agent by default and keeps the preferred agent', async () => {
+  const view = await open({}, { agent: 'codex' })
   await view.press({ type: 'ListItem', text: /Checkout fails/ })
   await view.press({ text: 'Start workspace' })
   assert.equal(view.valueOf({ label: 'Project' }), 'p1')
   assert.equal(view.valueOf({ label: 'Workspace name' }), '1-checkout-fails-with-a-coupon')
-  assert.match(String(view.valueOf({ label: 'Prompt' })), /HTTP 500/)
-  await view.select({ label: 'Agent' }, 'codex')
-  await view.press({ type: 'Button', text: 'Start' })
+  assert.equal(view.valueOf({ label: 'Start mode' }), 'workspace')
+  assert.equal(view.find({ label: 'Agent' }), null)
+  assert.equal(view.find({ label: 'Prompt' }), null)
+  await view.press({ type: 'Button', text: 'Create workspace' })
   const [input] = asked(view, 'workspace.start')
-  assert.deepEqual([input.key, input.projectId, input.agent], ['main:acme/storefront#1', 'p1', 'codex'])
+  assert.deepEqual([input.key, input.projectId, input.agent], ['main:acme/storefront#1', 'p1', null])
+  assert.deepEqual(asked(view, 'agent.start'), [])
+  assert.match(JSON.stringify(view.persisted), /"agent":"codex"/)
   assert.ok(view.find({ text: /Workspace 1-checkout-fails-with-a-coupon started/ }))
+  assert.ok(view.find({ text: /Publish Branch/ }))
+  assert.ok(view.find({ text: /Create PR/ }))
+  assert.ok(view.find({ text: /recognize and authenticate the Git provider separately/ }))
+  assert.equal(asked(view, 'branch.publish').length, 0)
+  assert.equal(asked(view, 'pull.create').length, 0)
+  await view.press({ text: 'Open in browser' })
+  assert.deepEqual(view.host.callsOf('shell.openExternal'), [{ url: ISSUES[0].url }])
   await view.post('links.changed', { 'main:acme/storefront#1': { workspaceId: 'w9', name: 'x' } })
   await view.press({ text: 'Open workspace' })
   assert.deepEqual(asked(view, 'workspace.open'), [{ key: 'main:acme/storefront#1' }])
+  await done(view)
+})
+
+test('preserves the agent and edited prompt while switching start modes', async () => {
+  const view = await open({}, { agent: 'codex' })
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  await view.press({ text: 'Start workspace' })
+  await view.select({ label: 'Start mode' }, 'agent')
+  assert.equal(view.valueOf({ label: 'Agent' }), 'codex')
+  assert.deepEqual(view.find({ label: 'Agent' })?.props.options, [
+    { value: 'claude', label: 'Claude Code' },
+    { value: 'codex', label: 'Codex' },
+    { value: 'gemini', label: 'Gemini' },
+    { value: 'antigravity', label: 'Antigravity' },
+    { value: 'opencode', label: 'OpenCode' },
+    { value: 'cursor', label: 'Cursor' },
+    { value: 'copilot', label: 'GitHub Copilot' },
+    { value: 'grok', label: 'Grok' },
+    { value: 'qwen-code', label: 'Qwen Code' },
+    { value: 'droid', label: 'Droid' },
+    { value: 'kimi', label: 'Kimi' },
+    { value: 'pi', label: 'Pi' },
+    { value: 'hermes', label: 'Hermes' }
+  ])
+  assert.match(String(view.valueOf({ label: 'Prompt' })), /HTTP 500/)
+  await view.type({ label: 'Prompt' }, 'Use the edited prompt exactly once.', { replace: true })
+  await view.select({ label: 'Start mode' }, 'workspace')
+  assert.equal(view.find({ label: 'Agent' }), null)
+  assert.equal(view.find({ label: 'Prompt' }), null)
+  await view.select({ label: 'Start mode' }, 'agent')
+  assert.equal(view.valueOf({ label: 'Agent' }), 'codex')
+  assert.equal(view.valueOf({ label: 'Prompt' }), 'Use the edited prompt exactly once.')
+  await view.press({ type: 'Button', text: 'Create workspace' })
+  const calls = asked(view, 'workspace.start')
+  assert.equal(calls.length, 1)
+  assert.deepEqual([calls[0].agent, calls[0].prompt], ['codex', 'Use the edited prompt exactly once.'])
+  assert.ok(view.find({ text: /Publish Branch/ }))
+  assert.ok(view.find({ text: /Create PR/ }))
+  assert.ok(view.find({ text: /recognize and authenticate the Git provider separately/ }))
+  assert.equal(asked(view, 'branch.publish').length, 0)
+  assert.equal(asked(view, 'pull.create').length, 0)
+  await done(view)
+})
+
+test('migrates the retired none choice to one preferred agent', async () => {
+  const view = await open({}, { agent: stored('none', 1) })
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  await view.press({ text: 'Start workspace' })
+  await view.select({ label: 'Start mode' }, 'agent')
+  assert.equal(view.valueOf({ label: 'Agent' }), 'claude')
+  await done(view)
+})
+
+test('does not show Source Control guidance when workspace creation fails', async () => {
+  const view = await open({ 'workspace.start': () => ({ ok: false, error: 'Orca could not create the workspace.' }) })
+  await view.press({ type: 'ListItem', text: /Checkout fails/ })
+  await view.press({ text: 'Start workspace' })
+  await view.press({ type: 'Button', text: 'Create workspace' })
+  assert.equal(view.find({ type: 'Callout' })?.props.title, 'The workspace did not start')
+  assert.equal(view.find({ text: /Publish Branch/ }), null)
   await done(view)
 })
 
@@ -194,7 +264,7 @@ test('asks for a project when none has the repository', async () => {
   await view.press({ type: 'ListItem', text: /Checkout fails/ })
   await view.press({ text: 'Start workspace' })
   assert.ok(view.find({ text: /No project in Orca has acme\/storefront/ }))
-  assert.equal(view.find({ type: 'Button', text: 'Start' })?.disabled, true)
+  assert.equal(view.find({ type: 'Button', text: 'Create workspace' })?.disabled, true)
   await done(view)
 })
 
@@ -258,14 +328,14 @@ test('starts an agent on a failed run, here or in a new workspace from its branc
   await view.press({ text: 'Fix with an agent' })
   assert.equal(view.valueOf({ label: 'Where' }), 'here')
   assert.match(String(view.valueOf({ label: 'Prompt' })), /expected 90 but got 89\.99/)
-  await view.press({ type: 'Button', text: 'Start' })
+  await view.press({ type: 'Button', text: 'Start agent' })
   assert.deepEqual(asked(view, 'agent.start').map(({ workspaceId, agent }) => [workspaceId, agent]), [['w1', 'claude']])
   assert.ok(view.find({ text: 'Agent started in this workspace.' }))
 
   await view.press({ text: 'Fix with an agent' })
   await view.select({ label: 'Where' }, 'new')
   assert.ok(view.find({ text: 'Starts from fix/coupon.' }))
-  await view.press({ type: 'Button', text: 'Start' })
+  await view.press({ type: 'Button', text: 'Create workspace' })
   const [input] = asked(view, 'workspace.start')
   assert.deepEqual([input.key, input.base, input.name], ['main:acme/storefront!run142', 'origin/fix/coupon', 'fix-ci-42-round-the-coupon-discount'])
   await view.post('links.changed', { 'main:acme/storefront!run142': { workspaceId: 'w9', name: 'x' } })
