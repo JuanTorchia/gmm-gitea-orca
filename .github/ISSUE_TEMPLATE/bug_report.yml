@@ -5,7 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug. Please never paste personal access tokens or private credentials here.
+        Thanks for reporting a bug. Search existing issues first. This report and its attachments are public: never paste access tokens, access headers, credentials, private URLs or repository names, personal data, or unredacted logs and screenshots.
+
+        For a vulnerability, follow [GitHub's private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately) and check the repository's Security tab first. If private reporting and a private contact are unavailable, use the [private security contact request](https://github.com/JuanTorchia/gmm-gitea-orca/issues/new?template=security_contact.yml) form to ask only for the maintainer's preferred private contact. Do not disclose details, affected components or people, reproduction steps, proof of concept, screenshots, data, or secrets. For abuse or conduct concerns, follow [GitHub's reporting instructions](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam).
   - type: input
     id: orca-version
     attributes:
@@ -33,13 +35,44 @@ body:
   - type: textarea
     id: repro
     attributes:
-      label: What happened and how to reproduce it
-      placeholder: Steps to reproduce, expected behavior, and actual behavior.
+      label: Steps to reproduce
+      description: Use a minimal example and replace private names and URLs consistently.
+      placeholder: |
+        1. Connect ...
+        2. Open ...
+        3. Select ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact visible error after removing private or identifying values.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
       label: Plugin logs (optional)
-      description: Output of `orca plugin logs juantorchia.gmm-gitea` (remove any private URLs or names if needed).
+      description: Output of `orca plugin logs juantorchia.gmm-gitea`. Redact tokens, headers, private URLs and repository names, personal data, and customer data before pasting.
       render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add redacted screenshots or details about proxies, multiple instances, runners, mirrors, or the action that triggered the problem.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched open and closed issues for the same problem.
+          required: true
+        - label: I removed secrets, private infrastructure details, personal data, and customer data from this public report.
+          required: true

@@ -1,0 +1,17 @@
+name: Private security contact request
+description: Ask how to report a vulnerability privately without disclosing it here
+title: "Private security contact request"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Use it only to ask the maintainer for a preferred private security contact when the repository's Security tab offers no private reporting method or security policy.
+
+        Do not include vulnerability details, affected components or people, reproduction steps, proof of concept, screenshots, logs, data, or secrets. Wait for a verified private channel before sharing any of that information. See [GitHub's private reporting guide](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).
+  - type: checkboxes
+    id: safe-request
+    attributes:
+      label: Public issue safety
+      options:
+        - label: I am only requesting a private contact and have not included vulnerability details or private data.
+          required: true

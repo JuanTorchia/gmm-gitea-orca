@@ -1,5 +1,11 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
+  - name: Questions and early ideas
+    url: https://github.com/JuanTorchia/gmm-gitea-orca/discussions
+    about: Ask for help or discuss a large change before implementing it
+  - name: Report abuse or a conduct concern
+    url: https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam
+    about: Follow GitHub Support's reporting process; this does not guarantee that the maintainer receives the report
   - name: Orca Plugin Directory
     url: https://onorca.dev/plugins
     about: Browse Orca plugins and catalog documentation

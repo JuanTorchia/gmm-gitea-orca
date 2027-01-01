@@ -2,6 +2,12 @@ name: Feature request
 description: Suggest an improvement or new capability
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues and pull requests before filing. For a large or cross-cutting change, start a [Discussion](https://github.com/JuanTorchia/gmm-gitea-orca/discussions) and wait for agreement on the direction before implementing it.
+
+        This request is public. Do not include credentials, private infrastructure or repository details, personal data, or customer data.
   - type: textarea
     id: problem
     attributes:
@@ -17,9 +23,32 @@ body:
     validations:
       required: false
   - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: How do you handle this today, and what other approaches could solve the problem?
+    validations:
+      required: false
+  - type: textarea
+    id: impact
+    attributes:
+      label: Accessibility, privacy, and compatibility
+      description: Note keyboard, screen-reader, color or focus needs; data or new permissions involved; and relevant Gitea, Forgejo, Codeberg, Orca, or OS versions.
+    validations:
+      required: false
+  - type: textarea
     id: context
     attributes:
       label: Additional context
-      description: Forge version, multi-instance setup, or examples.
+      description: Add public examples or redacted screenshots. Keep proposals compatible with Orca's native component panel unless a maintainer has agreed otherwise.
     validations:
       required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched open and closed issues and pull requests for this request.
+          required: true
+        - label: I removed secrets, private infrastructure details, personal data, and customer data from this public request.
+          required: true
