@@ -44,6 +44,12 @@ Orca already handles Gitea pull requests, reviews, and cloning natively, but Git
 
 ---
 
+## Community
+
+Ask questions and shape larger ideas in [Discussions](https://github.com/JuanTorchia/gmm-gitea-orca/discussions), start with a [good first issue](https://github.com/JuanTorchia/gmm-gitea-orca/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22), or see the [community board](https://github.com/JuanTorchia/gmm-gitea-orca/issues/15) for the maintained work list. Read the [contribution guide](CONTRIBUTING.md) before claiming a task or opening a pull request.
+
+---
+
 ## Install
 
 Requires **Orca 1.4.259** or newer.
