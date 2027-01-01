@@ -87,7 +87,13 @@ export const draftBusy = atom(false)
 export const draftError = atom<string | null>(null)
 
 export const startForm = atom<StartForm | null>(null)
-export const agent = atom('agent', 'claude', { persist: 'plugin' })
+export const agent = atom('agent', 'claude', {
+  persist: 'plugin',
+  version: 2,
+  // 0.1 used `none` as a launch choice. Workspace-only is now a start mode,
+  // so keep a real preferred agent for the next time that mode is selected.
+  migrate: (stored) => (typeof stored === 'string' && stored !== 'none' ? stored : 'claude')
+})
 
 export const serverUrl = atom('')
 export const token = atom('')
@@ -373,8 +379,7 @@ export async function openStart(instanceId: string, subject: StartSubject): Prom
 export async function startWorkspace(): Promise<void> {
   const form = read(startForm)
   if (!form || form.busy) return
-  const preferred = read(agent) === 'none' ? 'claude' : read(agent)
-  const chosen = form.withAgent ? preferred : null
+  const chosen = form.withAgent ? read(agent) : null
   const project = form.projects?.find((entry) => entry.id === form.projectId)
   let request: Promise<Result<unknown>>
   if (form.useHere && form.here && form.branch && chosen) {

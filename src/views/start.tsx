@@ -22,7 +22,7 @@ export function StartView() {
   const form = read(startForm)
   if (!form) return null
   const { projects } = form
-  const selectedAgent = read(agent) === 'none' ? 'claude' : read(agent)
+  const selectedAgent = read(agent)
   const withAgent = form.withAgent
   const here = form.useHere && form.here !== null
   const ready = here ? withAgent : form.projectId !== null && form.name.trim() !== ''
