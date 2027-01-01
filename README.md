@@ -54,10 +54,14 @@ Ask questions and shape larger ideas in [Discussions](https://github.com/JuanTor
 
 Requires **Orca 1.4.259** or newer.
 
-### From the Orca plugin catalog (once listed)
+### From the Orca Plugin Directory
 
-1. Open **Settings → Plugins** in Orca (or browse the [Orca Plugin Directory](https://onorca.dev/plugins)).
-2. Search for **GMM Gitea & Forgejo**, install, and review the requested capabilities.
+The plugin is listed in the [Orca Plugin Directory](https://www.onorca.dev/plugins/JuanTorchia/gmm-gitea-orca) as a reviewed catalog release.
+
+1. Open **Settings → Plugins** in Orca.
+2. On a fresh profile where no plugin catalogs are configured yet, add the **Community** marketplace/catalog first so directory plugins appear in search.
+3. Search for **GMM Gitea & Forgejo** and click **Install**.
+4. Before approving, review the **source** (`JuanTorchia/gmm-gitea-orca`), **version**, **worker access** (`trusted-worker`), and **requested capabilities** (listed under [Security & permissions](#security--permissions)).
 
 Or from a terminal (on Linux, use `orca-ide` outside Orca-managed terminals):
 
@@ -65,16 +69,18 @@ Or from a terminal (on Linux, use `orca-ide` outside Orca-managed terminals):
 orca plugin install juantorchia.gmm-gitea --catalog community
 ```
 
-Orca prints the capabilities the plugin requests and an approval fingerprint; re-run with `--approve <fingerprint>` to complete installation.
+If a fresh profile does not have the `community` catalog yet, add it in **Settings → Plugins** before running the command above. Orca prints the requested capabilities, source, version, worker profile, and an approval fingerprint; re-run with `--approve <fingerprint>` to complete installation.
 
-### From a Git URL
+### From a Git URL (unreleased `main` or direct install)
+
+Use the Git URL only when you want to install directly from GitHub or test unreleased changes on `main` that are not yet in the catalog release:
 
 1. In Orca, go to **Settings → Plugins → Add plugin → From a Git URL…**
 2. Enter:
    ```text
    https://github.com/JuanTorchia/gmm-gitea-orca
    ```
-3. Review and approve the requested capabilities.
+3. Review the source, version, `trusted-worker` profile, and requested capabilities before approving.
 
 Or from a terminal:
 
